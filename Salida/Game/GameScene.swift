@@ -1,0 +1,1306 @@
+import SpriteKit
+import CoreGraphics
+import Foundation
+
+private final class Coin {
+    let node: SKSpriteNode
+    let lane: Int
+    var taken = false
+
+    init(node: SKSpriteNode, lane: Int) {
+        self.node = node
+        self.lane = lane
+    }
+}
+
+private enum HazardKind {
+    case pothole, crack, ramp
+}
+
+/// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
+private final class Hazard {
+    let node: SKSpriteNode
+    let kind: HazardKind
+    let lane: Int
+    var done = false
+
+    init(node: SKSpriteNode, kind: HazardKind, lane: Int) {
+        self.node = node
+        self.kind = kind
+        self.lane = lane
+    }
+}
+
+/// Autopista cenital: 4 carriles + un carril derecho que solo se abre en las salidas.
+/// Carril 0 = izquierda ... 3 = último carril normal, 4 = carril de salida.
+final class GameScene: SKScene {
+
+    // MARK: - Configuración (la fija la sesión antes de mostrar la escena)
+
+    var mode: GameMode = .free
+    var car: CarSpec = CarCatalog.all[0]
+    var soundOn = true
+    var hapticsOn = true
+    var onEvent: ((SceneEvent) -> Void)?
+
+    // MARK: - Nodos
+
+    private let world = SKNode()
+    private let fx = SKNode()
+    private let vehiclesNode = SKNode()
+    private var bgNode = SKNode()
+    private var dashContainer = SKNode()
+    private var decoContainer = SKNode()
+    private var weatherNode: SKNode?
+    private var beamNode: SKSpriteNode?
+    private var exitNode: SKNode?
+    private var player: SKSpriteNode!
+
+    // MARK: - Métricas (dependen del tamaño de la ventana)
+
+    private var unit: CGFloat = 1
+    private var laneW: CGFloat = 70
+    private var roadLeft: CGFloat = 0
+    private var playerY: CGFloat = 160
+    private var dashPeriod: CGFloat = 100
+    private var decoPeriod: CGFloat = 600
+
+    private var carW: CGFloat { laneW * 0.6 }
+    private var currentStyle: StageStyle { StageStyle.all[stage % StageStyle.all.count] }
+
+    private func laneX(_ lane: Int) -> CGFloat { roadLeft + laneW * (CGFloat(lane) + 0.5) }
+    private func vehicleSize(_ kind: VehicleKind) -> CGSize {
+        CGSize(width: carW, height: carW * kind.length)
+    }
+
+    private func computeMetrics() {
+        unit = max(0.6, size.height / 800)
+        laneW = max(36, min(size.width / 5.4, size.height / 8.5, 112))
+        roadLeft = (size.width - laneW * 5) / 2
+        playerY = size.height * 0.2
+    }
+
+    // MARK: - Estado de la partida
+
+    private var isSetUp = false
+    private var running = false
+    private var finished = false
+    private var dying = false
+    private var dyingTimer = 0.0
+    private var lastTime: TimeInterval = 0
+
+    private var elapsed = 0.0
+    private var launch = 0.0
+    private var roadSpeed: CGFloat = 0
+    private var distance: CGFloat = 0
+
+    private var baseSeed: UInt64 = 1
+    private var rng = SplitMix64(seed: 1)
+    private var stage = 0
+    private var stageTime = 0.0
+    private var stageDuration = 28.0
+    private var closing: CGFloat = 0.45
+    private var weather: Weather = .clear
+
+    private var rowProgress: CGFloat = 0
+    private var rowThreshold: CGFloat = 0
+    private var rowGrace = 1.0
+    private var prevFree: Set<Int> = [0, 1, 2, 3]
+    private var vehicles: [Vehicle] = []
+    private var coins: [Coin] = []
+    private var hazards: [Hazard] = []
+    private var hazardProgress: CGFloat = 0
+    private var hazardThreshold: CGFloat = 700
+    private var sinceRamp = 0.0
+    private var shadow: SKShapeNode!
+    private var airborne = false
+    private var airBig = false
+    private var airElapsed = 0.0
+    private var airDuration = 0.62
+    private var flightCars = 0
+    private var jumpCooldown = 0.0
+    private let streakNode = SKNode()
+    private var streaks: [SKSpriteNode] = []
+    private var textureCache: [String: SKTexture] = [:]
+
+    private var targetLane = 1
+    private var currentLane = 1
+    private var lives = 3
+    private var invulnerable = 0.0
+    private var score = 0.0
+    private var combo = 0
+    private var comboTimer = 0.0
+    private var exits = 0
+    private var nearMisses = 0
+    private var coinsEarned = 0
+
+    private var exitBottom: CGFloat = 0
+    private var exitTop: CGFloat = 0
+    private var exitOpen = false
+    private var exitNumber = 3
+
+    private var hudAcc = 0.0
+    private var lastScore = -1
+    private var lastKmh = -1
+    private var engine: EngineSound?
+
+    // Entrada táctil / ratón
+    private var pressActive = false
+    private var pressMoved = false
+    private var pressStart = CGPoint.zero
+    private var pressAnchorX: CGFloat = 0
+    private var pressAnchorY: CGFloat = 0
+
+    // MARK: - Ciclo de vida
+
+    override init(size: CGSize) {
+        super.init(size: size)
+        scaleMode = .resizeFill
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) no está implementado")
+    }
+
+    override func didMove(to view: SKView) {
+        guard !isSetUp else { return }
+        isSetUp = true
+        computeMetrics()
+
+        addChild(world)
+        addChild(fx)
+        fx.zPosition = 100
+        world.addChild(vehiclesNode)
+        vehiclesNode.zPosition = 5
+        world.addChild(streakNode)
+        streakNode.zPosition = 4
+
+        lives = car.lives
+        baseSeed = mode == .daily ? DailyRoute.seed() : UInt64.random(in: 1...UInt64.max)
+
+        beginStage(0)
+        buildPlayer()
+        buildStreaks()
+
+        GamepadInput.shared.onMove = { [weak self] delta in self?.requestMove(delta) }
+        GamepadInput.shared.onJump = { [weak self] in self?.requestJump() }
+        GamepadInput.shared.start()
+        if soundOn {
+            let sound = EngineSound()
+            sound.start()
+            engine = sound
+        }
+
+        running = true
+        emit(.lives(lives))
+        emit(.score(0))
+    }
+
+    override func didChangeSize(_ oldSize: CGSize) {
+        guard isSetUp, size.width > 0, size.height > 0, size != oldSize else { return }
+        computeMetrics()
+        buildBackground()
+        applyWeather()
+        player.size = vehicleSize(car.kind)
+        player.position = CGPoint(x: laneX(targetLane), y: playerY)
+        for v in vehicles {
+            v.node.size = vehicleSize(v.kind)
+            v.node.position.x = laneX(v.laneIndex)
+        }
+        for c in coins {
+            c.node.size = CGSize(width: laneW * 0.42, height: laneW * 0.42)
+            c.node.position.x = laneX(c.lane)
+        }
+        for h in hazards {
+            h.node.position.x = laneX(h.lane)
+        }
+        buildStreaks()
+    }
+
+    /// La llama la interfaz al salir de la partida.
+    func stopGame() {
+        running = false
+        engine?.stop()
+        engine = nil
+        GamepadInput.shared.stop()
+        removeAllActions()
+    }
+
+    func muteEngine(_ muted: Bool) {
+        engine?.setMuted(muted)
+    }
+
+    private func emit(_ event: SceneEvent) {
+        onEvent?(event)
+    }
+
+    // MARK: - Construcción
+
+    private func texture(_ key: String, make: () -> CGImage?) -> SKTexture {
+        if let cached = textureCache[key] { return cached }
+        let tex: SKTexture
+        if let image = make() {
+            tex = SKTexture(cgImage: image)
+        } else {
+            tex = SKTexture()
+        }
+        textureCache[key] = tex
+        return tex
+    }
+
+    private func buildBackground() {
+        bgNode.removeFromParent()
+        let bg = SKNode()
+        bg.zPosition = -10
+        world.addChild(bg)
+        bgNode = bg
+
+        let style = currentStyle
+        backgroundColor = style.grass.sk
+
+        let grass = SKSpriteNode(color: style.grass.sk, size: size)
+        grass.anchorPoint = .zero
+        bg.addChild(grass)
+
+        let road = SKSpriteNode(color: style.asphalt.sk, size: CGSize(width: laneW * 4, height: size.height))
+        road.anchorPoint = .zero
+        road.position = CGPoint(x: roadLeft, y: 0)
+        road.zPosition = 1
+        bg.addChild(road)
+
+        let shoulder = SKSpriteNode(color: style.asphalt.shade(1.45).sk, size: CGSize(width: laneW, height: size.height))
+        shoulder.anchorPoint = .zero
+        shoulder.position = CGPoint(x: roadLeft + laneW * 4, y: 0)
+        shoulder.zPosition = 1
+        bg.addChild(shoulder)
+
+        // Líneas continuas
+        let lineW = 4 * unit
+        let lineXs: [CGFloat] = [
+            roadLeft - lineW / 2,
+            roadLeft + laneW * 4 - lineW / 2,
+            roadLeft + laneW * 5 - lineW / 2
+        ]
+        for x in lineXs {
+            let line = SKSpriteNode(color: SKColor(white: 1, alpha: 0.9), size: CGSize(width: lineW, height: size.height))
+            line.anchorPoint = .zero
+            line.position = CGPoint(x: x, y: 0)
+            line.zPosition = 2
+            bg.addChild(line)
+        }
+
+        // Líneas discontinuas (se desplazan como un solo bloque y se reciclan)
+        dashPeriod = laneW * 1.4
+        let dashLen = laneW * 0.55
+        let dashes = SKNode()
+        dashes.zPosition = 2
+        let dashRows = Int(ceil(size.height / dashPeriod)) + 2
+        for sep in 1...3 {
+            for k in 0..<dashRows {
+                let d = SKSpriteNode(color: SKColor(white: 1, alpha: 0.78), size: CGSize(width: 3 * unit, height: dashLen))
+                d.anchorPoint = CGPoint(x: 0.5, y: 0)
+                d.position = CGPoint(x: roadLeft + laneW * CGFloat(sep), y: CGFloat(k) * dashPeriod)
+                dashes.addChild(d)
+            }
+        }
+        bg.addChild(dashes)
+        dashContainer = dashes
+
+        // Árboles a los lados
+        decoPeriod = max(size.height * 0.8, 480 * unit)
+        let treeTex = texture("tree-\(stage % StageStyle.all.count)") {
+            TextureFactory.treeImage(color: style.deco)
+        }
+        var drng = SplitMix64(seed: 99 &+ UInt64(stage))
+        var spots: [(left: Bool, y: CGFloat, r: CGFloat, off: CGFloat)] = []
+        for i in 0..<6 {
+            for side in [true, false] {
+                let jitter = CGFloat(Double.random(in: 0..<1, using: &drng))
+                let radius = (14 + CGFloat(Double.random(in: 0..<1, using: &drng)) * 16) * unit
+                let off = CGFloat(Double.random(in: 0..<1, using: &drng))
+                spots.append((left: side, y: (CGFloat(i) + jitter) / 6 * decoPeriod, r: radius, off: off))
+            }
+        }
+        let decoRows = Int(ceil(size.height / decoPeriod)) + 2
+        let roadRight = roadLeft + laneW * 5
+        let deco = SKNode()
+        deco.zPosition = 1
+        for rep in 0..<decoRows {
+            for s in spots {
+                let room = (s.left ? roadLeft : size.width - roadRight) - 14 * unit - 2 * s.r
+                let free = max(0, room)
+                let x: CGFloat = s.left
+                    ? roadLeft - 8 * unit - s.r - free * s.off
+                    : roadRight + 8 * unit + s.r + free * s.off
+                let tree = SKSpriteNode(texture: treeTex, size: CGSize(width: s.r * 2, height: s.r * 2))
+                tree.position = CGPoint(x: x, y: s.y + CGFloat(rep) * decoPeriod)
+                deco.addChild(tree)
+            }
+        }
+        bg.addChild(deco)
+        decoContainer = deco
+    }
+
+    private func buildPlayer() {
+        player?.removeFromParent()
+        let sz = vehicleSize(car.kind)
+        let tex = texture("player-\(car.id)") {
+            TextureFactory.vehicleImage(size: sz, body: car.body, accent: car.accent, kind: car.kind)
+        }
+        let node = SKSpriteNode(texture: tex, size: sz)
+        node.position = CGPoint(x: laneX(targetLane), y: playerY)
+        node.zPosition = 10
+        world.addChild(node)
+        player = node
+
+        shadow?.removeFromParent()
+        let sh = SKShapeNode(ellipseOf: CGSize(width: sz.width * 0.95, height: sz.height * 0.95))
+        sh.fillColor = SKColor(white: 0, alpha: 0.28)
+        sh.strokeColor = SKColor.clear
+        sh.zPosition = 9
+        sh.alpha = 0
+        world.addChild(sh)
+        shadow = sh
+    }
+
+    private func applyWeather() {
+        weatherNode?.removeFromParent()
+        beamNode = nil
+        let node = SKNode()
+        node.zPosition = 10
+
+        switch weather {
+        case .clear:
+            break
+        case .night:
+            let dark = SKSpriteNode(color: SKColor(red: 0.01, green: 0.02, blue: 0.08, alpha: 0.66), size: size)
+            dark.anchorPoint = .zero
+            node.addChild(dark)
+            let glow = texture("glow") { TextureFactory.glowImage() }
+            let beam = SKSpriteNode(texture: glow, size: CGSize(width: laneW * 3.2, height: laneW * 5.2))
+            beam.blendMode = .add
+            beam.zPosition = 1
+            beam.position = CGPoint(x: laneX(targetLane), y: playerY + laneW * 2.4)
+            node.addChild(beam)
+            beamNode = beam
+        case .rain:
+            let tint = SKSpriteNode(color: SKColor(red: 0.05, green: 0.08, blue: 0.14, alpha: 0.28), size: size)
+            tint.anchorPoint = .zero
+            node.addChild(tint)
+            let rain = SKEmitterNode()
+            rain.particleTexture = texture("drop") { TextureFactory.dropImage() }
+            rain.particleBirthRate = 260
+            rain.particleLifetime = 0.8
+            rain.particleLifetimeRange = 0.2
+            rain.particlePositionRange = CGVector(dx: size.width * 1.2, dy: 0)
+            rain.position = CGPoint(x: size.width / 2, y: size.height + 30)
+            rain.emissionAngle = -CGFloat.pi / 2
+            rain.particleSpeed = 1300 * unit
+            rain.particleSpeedRange = 200
+            rain.particleAlpha = 0.35
+            rain.particleColor = SKColor.white
+            rain.particleColorBlendFactor = 1
+            rain.zPosition = 1
+            rain.advanceSimulationTime(1)
+            node.addChild(rain)
+        case .fog:
+            let fog = SKSpriteNode(texture: texture("fog") { TextureFactory.fadeImage() }, size: size)
+            fog.anchorPoint = .zero
+            node.addChild(fog)
+        }
+
+        fx.addChild(node)
+        weatherNode = node
+    }
+
+    // MARK: - Tramos
+
+    private func beginStage(_ s: Int) {
+        stage = s
+        stageTime = 0
+        rng = SplitMix64(seed: baseSeed &+ UInt64(s) &* 0x9E37_79B9_7F4A_7C15)
+        stageDuration = min(55, 28 + Double(s) * 3)
+        closing = CGFloat(0.42 + min(0.20, Double(s) * 0.025))
+        weather = s == 0 ? .clear : (Weather.allCases.randomElement(using: &rng) ?? .clear)
+        rowProgress = 0
+        rowThreshold = 0
+        rowGrace = 1.0
+        prevFree = [0, 1, 2, 3]
+        buildBackground()
+        applyWeather()
+        emit(.stage(s + 1, currentStyle.name))
+    }
+
+    private func nextStage() {
+        for v in vehicles {
+            v.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
+        }
+        vehicles.removeAll()
+        for c in coins {
+            c.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
+        }
+        coins.removeAll()
+        for h in hazards {
+            h.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
+        }
+        hazards.removeAll()
+        targetLane = 1
+        flash(color: SKColor.white, alpha: 0.5)
+        beginStage(stage + 1)
+        rowGrace = 1.6
+        let title = "Tramo \(stage + 1) · \(currentStyle.name)"
+        run(SKAction.sequence([
+            SKAction.wait(forDuration: 1.3),
+            SKAction.run { [weak self] in self?.emit(.banner(title, .info)) }
+        ]))
+    }
+
+    // MARK: - Bucle principal
+
+    override func update(_ currentTime: TimeInterval) {
+        if lastTime == 0 { lastTime = currentTime }
+        var dt = currentTime - lastTime
+        lastTime = currentTime
+        dt = min(max(dt, 0), 1.0 / 20.0)
+        guard isSetUp, running, dt > 0 else { return }
+        step(dt)
+    }
+
+    private func easeOut(_ x: Double) -> Double {
+        1 - (1 - x) * (1 - x)
+    }
+
+    private func targetSpeed() -> CGFloat {
+        CGFloat((380 + min(520, elapsed * 3.0) + Double(stage) * 25)) * unit
+    }
+
+    private func scrollWorld() {
+        dashContainer.position.y = -(distance.truncatingRemainder(dividingBy: dashPeriod))
+        decoContainer.position.y = -(distance.truncatingRemainder(dividingBy: decoPeriod))
+    }
+
+    private func step(_ dt: Double) {
+        let cdt = CGFloat(dt)
+
+        if dying {
+            launch = max(0, launch - dt * 1.4)
+            roadSpeed = targetSpeed() * CGFloat(easeOut(launch))
+            distance += roadSpeed * cdt
+            scrollWorld()
+            for v in vehicles { v.node.position.y -= roadSpeed * closing * cdt }
+            dyingTimer -= dt
+            if dyingTimer <= 0 { finish() }
+            return
+        }
+
+        elapsed += dt
+        stageTime += dt
+        launch = min(1, launch + dt / 1.6)
+        roadSpeed = targetSpeed() * CGFloat(easeOut(launch))
+        distance += roadSpeed * cdt
+        score += Double(roadSpeed / unit) * dt * 0.03
+        scrollWorld()
+
+        movePlayer(cdt)
+        updateAir(dt)
+        updateStreaks(cdt)
+
+        let rel = roadSpeed * closing * cdt
+        for v in vehicles { v.node.position.y -= rel }
+        updateCoins(rel)
+        hazardLogic(dt)
+
+        spawnLogic(rel, dt)
+        exitLogic(cdt)
+        collisions(dt)
+        comboLogic(dt)
+
+        engine?.setIntensity(Double(roadSpeed / unit) / 950)
+        hudTick(dt)
+    }
+
+    private func movePlayer(_ dt: CGFloat) {
+        let tx = laneX(targetLane)
+        let dx = tx - player.position.x
+        player.position.x += dx * min(1, dt * CGFloat(14 * car.handling))
+        player.zRotation = max(-0.28, min(0.28, -dx / laneW * 0.3))
+        let l = Int(((player.position.x - roadLeft) / laneW).rounded(.down))
+        currentLane = max(0, min(4, l))
+        beamNode?.position = CGPoint(x: player.position.x, y: playerY + laneW * 2.4)
+    }
+
+    private func comboLogic(_ dt: Double) {
+        guard combo > 0 else { return }
+        comboTimer -= dt
+        if comboTimer <= 0 {
+            combo = 0
+            emit(.combo(0, 0))
+        }
+    }
+
+    private func hudTick(_ dt: Double) {
+        hudAcc += dt
+        guard hudAcc >= 0.1 else { return }
+        hudAcc = 0
+
+        let s = Int(score)
+        if s != lastScore {
+            lastScore = s
+            emit(.score(s))
+        }
+        let kmh = Int(roadSpeed / unit / 950 * 240)
+        if kmh != lastKmh {
+            lastKmh = kmh
+            emit(.speed(kmh))
+        }
+        if combo > 0 {
+            emit(.combo(combo, max(0, comboTimer / 4)))
+        }
+        if let ex = exitNode {
+            let remaining = ex.position.y + exitBottom - playerY
+            let meters = remaining > 0 ? max(10, Int(remaining / unit / 2 / 10) * 10) : 0
+            emit(.exitDistance(meters))
+        }
+    }
+
+    // MARK: - Tráfico
+
+    private func spawnLogic(_ rel: CGFloat, _ dt: Double) {
+        rowGrace = max(0, rowGrace - dt)
+        if rowGrace <= 0 && launch > 0.6 {
+            rowProgress += rel
+            if rowProgress >= rowThreshold {
+                rowProgress = 0
+                spawnRow()
+            }
+        }
+        if exitNode == nil && stageTime >= stageDuration {
+            spawnExit()
+        }
+    }
+
+    /// Crea una fila de coches dejando siempre al menos un hueco alcanzable
+    /// desde la fila anterior (a lo sumo un carril de distancia).
+    private func spawnRow() {
+        let level = stage
+        // Más tráfico: filas más juntas y casi siempre dos coches por fila.
+        var gap = max(laneW * 2.9, (330 - CGFloat(min(level, 10)) * 16) * unit)
+        gap = max(gap, 0.5 * roadSpeed * closing)
+        rowThreshold = gap
+
+        let maxBlocked = min(3, 2 + level / 3)
+        let roll = Double.random(in: 0..<1, using: &rng)
+        var blockedCount = 1
+        if roll > 0.30 { blockedCount = 2 }
+        if maxBlocked >= 3 && roll > 0.75 { blockedCount = 3 }
+
+        var order = [0, 1, 2, 3]
+        order.shuffle(using: &rng)
+        var blocked = Set(order.prefix(blockedCount))
+        var free = Set([0, 1, 2, 3]).subtracting(blocked)
+
+        let reachable = free.contains { lane in prevFree.contains { abs($0 - lane) <= 1 } }
+        if !reachable {
+            // Desbloquear un carril que estaba libre en la fila anterior
+            let ordered = blocked.sorted()
+            if let pick = ordered.first(where: { prevFree.contains($0) }) ?? ordered.first {
+                blocked.remove(pick)
+                free.insert(pick)
+            }
+        }
+        prevFree = free
+
+        let truckChance = min(0.22, 0.06 + 0.02 * Double(level))
+        for lane in blocked.sorted() {
+            let kindRoll = Double.random(in: 0..<1, using: &rng)
+            let kind: VehicleKind
+            if kindRoll < truckChance {
+                kind = .truck
+            } else if kindRoll < truckChance + 0.18 {
+                kind = .van
+            } else {
+                kind = .car
+            }
+            let jitter = CGFloat(Double.random(in: -0.08...0.08, using: &rng)) * gap
+            let sz = vehicleSize(kind)
+            let y = size.height + sz.height / 2 + 20 * unit + jitter
+            addVehicle(kind: kind, lane: lane, y: y)
+        }
+        spawnCoins(in: free, baseY: size.height + laneW * 1.4 + 20 * unit)
+    }
+
+    private func addVehicle(kind: VehicleKind, lane: Int, y: CGFloat) {
+        let idx = Int.random(in: 0..<CarCatalog.traffic.count, using: &rng)
+        let colors = CarCatalog.traffic[idx]
+        let sz = vehicleSize(kind)
+        let tex = texture("v-\(kind.rawValue)-\(idx)") {
+            TextureFactory.vehicleImage(size: sz, body: colors.0, accent: colors.1, kind: kind)
+        }
+        let node = SKSpriteNode(texture: tex, size: sz)
+        node.position = CGPoint(x: laneX(lane), y: y)
+        vehiclesNode.addChild(node)
+        vehicles.append(Vehicle(node: node, kind: kind, laneIndex: lane))
+    }
+
+    // MARK: - Salidas
+
+    private func spawnExit() {
+        exitNumber = 2 + stage * 3 + Int.random(in: 0...2, using: &rng)
+        let style = currentStyle
+
+        let node = SKNode()
+        node.zPosition = 3
+        node.position = CGPoint(x: 0, y: size.height + 40 * unit)
+        exitBottom = 1000 * unit
+        let length = 1300 * unit
+        exitTop = exitBottom + length
+        let laneLeft = roadLeft + laneW * 4
+
+        // Asfalto del carril de salida (tapa el arcén y su línea)
+        let strip = SKSpriteNode(color: style.asphalt.sk, size: CGSize(width: laneW + 3 * unit, height: length))
+        strip.anchorPoint = .zero
+        strip.position = CGPoint(x: laneLeft - 3 * unit, y: exitBottom)
+        node.addChild(strip)
+
+        // Línea discontinua que separa el carril de salida
+        let period = laneW * 1.4
+        var y = exitBottom
+        while y < exitTop - period * 0.5 {
+            let d = SKSpriteNode(color: SKColor(white: 1, alpha: 0.85), size: CGSize(width: 3 * unit, height: laneW * 0.55))
+            d.anchorPoint = CGPoint(x: 0.5, y: 0)
+            d.position = CGPoint(x: laneLeft, y: y)
+            d.zPosition = 1
+            node.addChild(d)
+            y += period
+        }
+
+        // Chevrones
+        let chevron = texture("chevron") { TextureFactory.chevronImage() }
+        y = exitBottom + laneW * 0.8
+        while y < exitTop - laneW {
+            let c = SKSpriteNode(texture: chevron, size: CGSize(width: laneW * 0.5, height: laneW * 0.35))
+            c.position = CGPoint(x: laneX(4), y: y)
+            c.alpha = 0.85
+            c.zPosition = 1
+            node.addChild(c)
+            y += laneW * 1.5
+        }
+
+        // Meta verde al final del carril
+        let gate = SKSpriteNode(color: Theme.sign.sk, size: CGSize(width: laneW, height: 10 * unit))
+        gate.anchorPoint = .zero
+        gate.position = CGPoint(x: laneLeft, y: exitTop - 10 * unit)
+        gate.zPosition = 1
+        node.addChild(gate)
+
+        node.addChild(makeExitSign())
+        world.addChild(node)
+        exitNode = node
+        emit(.banner("Salida \(exitNumber): carril derecho", .info))
+    }
+
+    private func arrowPath(size s: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 0, y: s / 2))
+        p.addLine(to: CGPoint(x: s * 0.45, y: -s * 0.05))
+        p.addLine(to: CGPoint(x: s * 0.15, y: -s * 0.05))
+        p.addLine(to: CGPoint(x: s * 0.15, y: -s / 2))
+        p.addLine(to: CGPoint(x: -s * 0.15, y: -s / 2))
+        p.addLine(to: CGPoint(x: -s * 0.15, y: -s * 0.05))
+        p.addLine(to: CGPoint(x: -s * 0.45, y: -s * 0.05))
+        p.closeSubpath()
+        return p
+    }
+
+    /// Pórtico verde sobre la autopista (se dibuja por encima de los coches).
+    private func makeExitSign() -> SKNode {
+        let root = SKNode()
+        root.zPosition = 17
+        let roadW = laneW * 5
+
+        let beam = SKSpriteNode(color: SKColor(white: 0.55, alpha: 0.9), size: CGSize(width: roadW + 24 * unit, height: 6 * unit))
+        beam.position = CGPoint(x: roadLeft + roadW / 2, y: 0)
+        root.addChild(beam)
+
+        let postXs: [CGFloat] = [roadLeft - 12 * unit, roadLeft + roadW + 12 * unit]
+        for x in postXs {
+            let post = SKSpriteNode(color: SKColor(white: 0.35, alpha: 1), size: CGSize(width: 10 * unit, height: 16 * unit))
+            post.position = CGPoint(x: x, y: 0)
+            root.addChild(post)
+        }
+
+        let panelSize = CGSize(width: laneW * 3.1, height: laneW * 0.95)
+        let cx = roadLeft + laneW * 3.45
+        let border = SKSpriteNode(color: SKColor.white, size: CGSize(width: panelSize.width + 6 * unit, height: panelSize.height + 6 * unit))
+        border.position = CGPoint(x: cx, y: 0)
+        border.zPosition = 1
+        root.addChild(border)
+
+        let panel = SKSpriteNode(color: Theme.sign.sk, size: panelSize)
+        panel.position = CGPoint(x: cx, y: 0)
+        panel.zPosition = 2
+        root.addChild(panel)
+
+        let label = SKLabelNode(fontNamed: "Helvetica-Bold")
+        label.text = "SALIDA \(exitNumber)"
+        label.fontSize = laneW * 0.30
+        label.fontColor = SKColor.white
+        label.verticalAlignmentMode = .center
+        label.horizontalAlignmentMode = .center
+        label.position = CGPoint(x: cx - laneW * 0.35, y: 0)
+        label.zPosition = 3
+        root.addChild(label)
+
+        let arrow = SKShapeNode(path: arrowPath(size: laneW * 0.5))
+        arrow.fillColor = SKColor.white
+        arrow.strokeColor = SKColor.clear
+        arrow.position = CGPoint(x: cx + panelSize.width / 2 - laneW * 0.45, y: 0)
+        arrow.zPosition = 3
+        root.addChild(arrow)
+
+        return root
+    }
+
+    private func exitLogic(_ dt: CGFloat) {
+        guard let ex = exitNode else {
+            exitOpen = false
+            return
+        }
+        ex.position.y -= roadSpeed * dt
+        let bottomWorld = ex.position.y + exitBottom
+        let topWorld = ex.position.y + exitTop
+        exitOpen = bottomWorld <= playerY + player.size.height * 0.5 && topWorld > playerY
+        if topWorld <= playerY {
+            resolveExit(success: currentLane == 4)
+        }
+    }
+
+    private func resolveExit(success: Bool) {
+        exitNode?.removeFromParent()
+        exitNode = nil
+        exitOpen = false
+        emit(.exitDistance(nil))
+
+        if success {
+            exits += 1
+            let bonus = 500 + stage * 100
+            score += Double(bonus)
+            coinsEarned += 20 + stage * 5
+            emit(.banner("Salida tomada  +\(bonus)", .good))
+            haptic(heavy: false)
+            engine?.play(.exit)
+            nextStage()
+        } else {
+            emit(.banner("Te pasaste la salida", .bad))
+            stageTime = 0
+            stageDuration = 14
+            hurt()
+        }
+    }
+
+    // MARK: - Colisiones y puntos
+
+    private func collisions(_ dt: Double) {
+        invulnerable = max(0, invulnerable - dt)
+        let p = player.position
+        let ps = player.size
+        let pRect = CGRect(x: p.x - ps.width * 0.38, y: p.y - ps.height * 0.42,
+                           width: ps.width * 0.76, height: ps.height * 0.84)
+
+        var remaining: [Vehicle] = []
+        for v in vehicles {
+            let vp = v.node.position
+            let vs = v.node.size
+
+            if abs(vp.y - p.y) < (vs.height + ps.height) / 2 {
+                let gap = abs(vp.x - p.x) - (vs.width + ps.width) / 2
+                v.minGap = min(v.minGap, gap)
+                if !v.hit && invulnerable <= 0 && !flyingHigh {
+                    let vRect = CGRect(x: vp.x - vs.width * 0.44, y: vp.y - vs.height * 0.46,
+                                       width: vs.width * 0.88, height: vs.height * 0.92)
+                    if pRect.intersects(vRect) {
+                        v.hit = true
+                        hurt()
+                        if dying { return }
+                    }
+                }
+            }
+
+            if !v.passed && vp.y + vs.height / 2 < p.y - ps.height / 2 {
+                v.passed = true
+                handlePass(v)
+            }
+
+            if vp.y + vs.height / 2 < -40 {
+                v.node.removeFromParent()
+            } else {
+                remaining.append(v)
+            }
+        }
+        vehicles = remaining
+    }
+
+    /// Adelantar siempre da puntos; esquivar da más cuanto más cerca, pero incluso
+    /// pasar a dos carriles de distancia suma ("Esquive") y mantiene el combo.
+    private func handlePass(_ v: Vehicle) {
+        score += 20
+        if airborne && airBig && v.minGap < 0 { flightCars += 1 }
+        guard !v.hit, v.minGap > -carW * 0.2 else { return }
+
+        let gap = v.minGap
+        let name: String
+        let base: Int
+        let color: SKColor
+        let fontSize: CGFloat
+        var isCloseCall = true
+        if gap < carW * 0.3 {
+            name = "¡Rozando!"
+            base = 70
+            color = SKColor(red: 1, green: 0.78, blue: 0.2, alpha: 1)
+            fontSize = 26
+        } else if gap < carW * 1.0 {
+            name = "Cerca"
+            base = 40
+            color = SKColor.white
+            fontSize = 22
+        } else if gap < carW * 2.6 {
+            name = "Esquive"
+            base = 20
+            color = SKColor(red: 0.55, green: 1, blue: 0.7, alpha: 1)
+            fontSize = 18
+            isCloseCall = false
+        } else {
+            return
+        }
+
+        combo += 1
+        comboTimer = 4
+        if isCloseCall { nearMisses += 1 }
+        let multiplier = min(6.0, 1 + 0.35 * Double(combo - 1))
+        let pts = Int(Double(base) * multiplier * car.comboBonus)
+        score += Double(pts)
+        floatText("\(name) +\(pts)",
+                  at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                  color: color, fontSize: fontSize)
+        if isCloseCall {
+            haptic(heavy: false)
+            engine?.play(.nearMiss)
+        }
+        emit(.combo(combo, 1))
+    }
+
+    /// Quita una vida (choque o salida perdida).
+    private func hurt() {
+        lives -= 1
+        combo = 0
+        comboTimer = 0
+        invulnerable = 1.6
+        launch = min(launch, 0.45)
+        emit(.lives(max(0, lives)))
+        emit(.combo(0, 0))
+        haptic(heavy: true)
+        engine?.play(.crash)
+        shake()
+        flash(color: Theme.danger.sk, alpha: 0.38)
+
+        if lives <= 0 {
+            startDying()
+        } else {
+            player.removeAction(forKey: "blink")
+            let blink = SKAction.sequence([
+                SKAction.fadeAlpha(to: 0.25, duration: 0.08),
+                SKAction.fadeAlpha(to: 1, duration: 0.08)
+            ])
+            player.run(SKAction.repeat(blink, count: 10), withKey: "blink")
+        }
+    }
+
+    private func startDying() {
+        dying = true
+        dyingTimer = 1.2
+        targetLane = currentLane
+        airborne = false
+        player.setScale(1)
+        shadow.alpha = 0
+        player.removeAction(forKey: "blink")
+        player.alpha = 1
+        player.run(SKAction.rotate(byAngle: 2.6, duration: 1.0))
+        emit(.banner("Fin del viaje", .bad))
+    }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        running = false
+        engine?.stop()
+        engine = nil
+        GamepadInput.shared.stop()
+        emit(.score(Int(score)))
+
+        var result = RunResult()
+        result.score = Int(score)
+        result.exits = exits
+        result.nearMisses = nearMisses
+        result.meters = Int(distance / unit / 2)
+        result.coins = coinsEarned + Int(score) / 100
+        result.mode = mode
+        emit(.finished(result))
+    }
+
+    // MARK: - Saltos y obstáculos de suelo
+
+    /// Volando alto (en una rampa) se pasa por encima de los coches.
+    private var flyingHigh: Bool {
+        guard airborne, airBig else { return false }
+        return sin(Double.pi * min(1, airElapsed / airDuration)) > 0.35
+    }
+
+    func requestJump() {
+        guard running, !finished, !dying, !airborne, jumpCooldown <= 0 else { return }
+        startJump(big: false)
+    }
+
+    private func startJump(big: Bool) {
+        airborne = true
+        airBig = big
+        airElapsed = 0
+        airDuration = big ? 1.25 : 0.62
+        flightCars = 0
+        engine?.play(.nearMiss)
+        haptic(heavy: big)
+        if big {
+            floatText("¡Rampa!", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                      color: SKColor(red: 1, green: 0.78, blue: 0.2, alpha: 1), fontSize: 26)
+        }
+    }
+
+    private func updateAir(_ dt: Double) {
+        jumpCooldown = max(0, jumpCooldown - dt)
+        guard airborne else { return }
+        airElapsed += dt
+        let t = min(1, airElapsed / airDuration)
+        let h = CGFloat(sin(Double.pi * t))
+        player.setScale(1 + h * (airBig ? 0.38 : 0.2))
+        shadow.alpha = min(1, h * 2)
+        shadow.position = CGPoint(x: player.position.x + 10 * unit * h, y: playerY - 10 * unit * h)
+        if t >= 1 { land() }
+    }
+
+    private func land() {
+        airborne = false
+        player.setScale(1)
+        shadow.alpha = 0
+        jumpCooldown = 0.3
+        guard airBig else { return }
+        invulnerable = max(invulnerable, 0.6)
+        let bonus = 120 + flightCars * 80
+        score += Double(bonus)
+        let text = flightCars > 0 ? "¡Vuelo sobre \(flightCars)! +\(bonus)" : "¡Vuelo! +\(bonus)"
+        floatText(text, at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                  color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 26)
+        haptic(heavy: true)
+        engine?.play(.coin)
+        shake(0.5)
+    }
+
+    private func hazardLogic(_ dt: Double) {
+        let cdt = CGFloat(dt)
+        sinceRamp += dt
+        if launch > 0.7 && rowGrace <= 0 {
+            hazardProgress += roadSpeed * cdt
+            if hazardProgress >= hazardThreshold {
+                hazardProgress = 0
+                let factor = max(0.55, 1 - 0.05 * CGFloat(min(stage, 9)))
+                hazardThreshold = CGFloat(Double.random(in: 520...980, using: &rng)) * unit * factor
+                spawnHazard()
+            }
+        }
+
+        let p = player.position
+        let ps = player.size
+        var keep: [Hazard] = []
+        for h in hazards {
+            h.node.position.y -= roadSpeed * cdt
+            let hp = h.node.position
+            let hs = h.node.size
+            if !h.done,
+               abs(hp.y - p.y) < hs.height * 0.4 + ps.height * 0.4,
+               abs(hp.x - p.x) < hs.width * 0.4 + ps.width * 0.4 {
+                h.done = true
+                hit(h)
+            }
+            if hp.y < -hs.height {
+                h.node.removeFromParent()
+            } else {
+                keep.append(h)
+            }
+        }
+        hazards = keep
+    }
+
+    private func spawnHazard() {
+        let roll = Double.random(in: 0..<1, using: &rng)
+        let kind: HazardKind
+        if roll >= 0.82 && sinceRamp > 10 {
+            kind = .ramp
+            sinceRamp = 0
+        } else if roll < 0.55 {
+            kind = .pothole
+        } else {
+            kind = .crack
+        }
+        let lane = Int.random(in: 0...3, using: &rng)
+
+        let sz: CGSize
+        let tex: SKTexture
+        switch kind {
+        case .pothole:
+            sz = CGSize(width: laneW * 0.62, height: laneW * 0.46)
+            tex = texture("pothole") { TextureFactory.potholeImage() }
+        case .crack:
+            sz = CGSize(width: laneW * 0.92, height: laneW * 0.42)
+            tex = texture("crack") { TextureFactory.crackImage() }
+        case .ramp:
+            sz = CGSize(width: laneW * 0.72, height: laneW * 1.0)
+            tex = texture("ramp") { TextureFactory.rampImage() }
+        }
+        let node = SKSpriteNode(texture: tex, size: sz)
+        node.position = CGPoint(x: laneX(lane), y: size.height + sz.height)
+        node.zPosition = 0.2
+        vehiclesNode.addChild(node)
+        hazards.append(Hazard(node: node, kind: kind, lane: lane))
+    }
+
+    private func hit(_ h: Hazard) {
+        let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
+        if airborne {
+            guard h.kind != .ramp else { return }
+            score += 30
+            floatText("¡Salto! +30", at: at, color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
+            return
+        }
+        switch h.kind {
+        case .pothole:
+            launch = min(launch, 0.5)
+            combo = 0
+            comboTimer = 0
+            emit(.combo(0, 0))
+            shake(0.6)
+            haptic(heavy: true)
+            engine?.play(.thud)
+            floatText("¡Bache!", at: at, color: SKColor(red: 1, green: 0.5, blue: 0.4, alpha: 1), fontSize: 20)
+        case .crack:
+            launch = min(launch, 0.78)
+            shake(0.35)
+            haptic(heavy: false)
+            engine?.play(.thud)
+            floatText("Grieta", at: at, color: SKColor(red: 1, green: 0.7, blue: 0.5, alpha: 1), fontSize: 18)
+        case .ramp:
+            startJump(big: true)
+        }
+    }
+
+    // MARK: - Monedas y velocidad
+
+    /// Monedas en un carril libre de la fila: invitan a arriesgar.
+    private func spawnCoins(in free: Set<Int>, baseY: CGFloat) {
+        guard Double.random(in: 0..<1, using: &rng) < 0.55,
+              let lane = free.sorted().randomElement(using: &rng) else { return }
+        let tex = texture("coin") { TextureFactory.coinImage() }
+        let s = laneW * 0.42
+        for i in -1...1 {
+            let node = SKSpriteNode(texture: tex, size: CGSize(width: s, height: s))
+            node.position = CGPoint(x: laneX(lane), y: baseY + CGFloat(i) * laneW * 0.6)
+            node.zPosition = 0.5
+            vehiclesNode.addChild(node)
+            coins.append(Coin(node: node, lane: lane))
+        }
+    }
+
+    private func updateCoins(_ rel: CGFloat) {
+        let p = player.position
+        let reach = player.size.height * 0.5
+        var keep: [Coin] = []
+        for c in coins {
+            if c.taken { continue }
+            c.node.position.y -= rel
+            let cp = c.node.position
+            if abs(cp.x - p.x) < carW * 0.7 && abs(cp.y - p.y) < reach + c.node.size.height * 0.5 {
+                c.taken = true
+                coinsEarned += 1
+                score += 25
+                engine?.play(.coin)
+                c.node.run(SKAction.sequence([
+                    SKAction.group([
+                        SKAction.scale(to: 1.6, duration: 0.15),
+                        SKAction.fadeOut(withDuration: 0.15)
+                    ]),
+                    SKAction.removeFromParent()
+                ]))
+                continue
+            }
+            if cp.y < -40 {
+                c.node.removeFromParent()
+            } else {
+                keep.append(c)
+            }
+        }
+        coins = keep
+    }
+
+    /// Rayas de velocidad que aparecen cuando vas rápido.
+    private func buildStreaks() {
+        streakNode.removeAllChildren()
+        streaks.removeAll()
+        var r = SplitMix64(seed: 5)
+        for _ in 0..<16 {
+            let w = (1.5 + CGFloat(Double.random(in: 0..<1, using: &r)) * 1.5) * unit
+            let h = (50 + CGFloat(Double.random(in: 0..<1, using: &r)) * 90) * unit
+            let node = SKSpriteNode(color: SKColor(white: 1, alpha: 0.18), size: CGSize(width: w, height: h))
+            let x = roadLeft + CGFloat(Double.random(in: 0..<1, using: &r)) * laneW * 5
+            let y = CGFloat(Double.random(in: 0..<1, using: &r)) * size.height
+            node.position = CGPoint(x: x, y: y)
+            streakNode.addChild(node)
+            streaks.append(node)
+        }
+    }
+
+    private func updateStreaks(_ dt: CGFloat) {
+        let k = max(0, min(1, (roadSpeed / unit - 420) / 420))
+        streakNode.alpha = k
+        guard k > 0.01 else { return }
+        for n in streaks {
+            n.position.y -= roadSpeed * 1.4 * dt
+            if n.position.y < -n.size.height {
+                n.position.y = size.height + n.size.height
+            }
+        }
+    }
+
+    // MARK: - Efectos
+
+    private func haptic(heavy: Bool) {
+        if hapticsOn { Haptics.impact(heavy: heavy) }
+    }
+
+    private func floatText(_ text: String, at point: CGPoint,
+                           color: SKColor = SKColor.white, fontSize: CGFloat = 22) {
+        let label = SKLabelNode(fontNamed: "Helvetica-Bold")
+        label.text = text
+        label.fontSize = fontSize * unit
+        label.fontColor = color
+        label.position = point
+        label.zPosition = 30
+        world.addChild(label)
+        label.run(SKAction.sequence([
+            SKAction.group([
+                SKAction.moveBy(x: 0, y: 60 * unit, duration: 0.7),
+                SKAction.fadeOut(withDuration: 0.7)
+            ]),
+            SKAction.removeFromParent()
+        ]))
+    }
+
+    private func flash(color: SKColor, alpha: CGFloat) {
+        let overlay = SKSpriteNode(color: color, size: size)
+        overlay.anchorPoint = .zero
+        overlay.alpha = alpha
+        overlay.zPosition = 50
+        fx.addChild(overlay)
+        overlay.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.35), SKAction.removeFromParent()]))
+    }
+
+    private func shake(_ strength: CGFloat = 1) {
+        world.removeAction(forKey: "shake")
+        world.position = .zero
+        var moves: [SKAction] = []
+        for _ in 0..<6 {
+            let dx = CGFloat.random(in: -7...7) * unit * strength
+            let dy = CGFloat.random(in: -7...7) * unit * strength
+            moves.append(SKAction.moveBy(x: dx, y: dy, duration: 0.035))
+        }
+        moves.append(SKAction.move(to: .zero, duration: 0.04))
+        world.run(SKAction.sequence(moves), withKey: "shake")
+    }
+
+    // MARK: - Entrada
+
+    /// Mueve un carril a la izquierda (-1) o a la derecha (+1).
+    func requestMove(_ delta: Int) {
+        guard running, !finished, !dying else { return }
+        let maxLane = exitOpen ? 4 : 3
+        let next = targetLane + delta
+        guard next >= 0, next <= maxLane else { return }
+        targetLane = next
+        if hapticsOn { Haptics.selection() }
+    }
+
+    private func beginPress(at point: CGPoint) {
+        pressActive = true
+        pressMoved = false
+        pressStart = point
+        pressAnchorX = point.x
+        pressAnchorY = point.y
+    }
+
+    private func dragPress(to point: CGPoint) {
+        guard pressActive else { return }
+        // Deslizar hacia arriba = saltar
+        let dy = point.y - pressAnchorY
+        if dy > laneW * 0.9 {
+            pressMoved = true
+            requestJump()
+            pressAnchorY = point.y
+            pressAnchorX = point.x
+            return
+        }
+        let dx = point.x - pressAnchorX
+        if abs(dx) > laneW * 0.55 {
+            pressMoved = true
+            requestMove(dx > 0 ? 1 : -1)
+            pressAnchorX = point.x
+        }
+    }
+
+    private func endPress(at point: CGPoint) {
+        guard pressActive else { return }
+        pressActive = false
+        let travelled = hypot(point.x - pressStart.x, point.y - pressStart.y)
+        if !pressMoved && travelled < 14 {
+            requestMove(point.x < size.width / 2 ? -1 : 1)
+        }
+    }
+
+    #if os(macOS)
+    override func mouseDown(with event: NSEvent) {
+        beginPress(at: event.location(in: self))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        dragPress(to: event.location(in: self))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        endPress(at: event.location(in: self))
+    }
+    #else
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = touches.first else { return }
+        beginPress(at: t.location(in: self))
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = touches.first else { return }
+        dragPress(to: t.location(in: self))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = touches.first else { return }
+        endPress(at: t.location(in: self))
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        pressActive = false
+    }
+    #endif
+}

@@ -1,0 +1,280 @@
+import SwiftUI
+import SpriteKit
+
+struct GameView: View {
+    let mode: GameMode
+    let onExit: () -> Void
+    let onRetry: () -> Void
+
+    @StateObject private var session: GameSession
+    @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var focused: Bool
+
+    init(mode: GameMode, store: GameStore, onExit: @escaping () -> Void, onRetry: @escaping () -> Void) {
+        self.mode = mode
+        self.onExit = onExit
+        self.onRetry = onRetry
+        _session = StateObject(wrappedValue: GameSession(mode: mode, store: store))
+    }
+
+    var body: some View {
+        ZStack {
+            SpriteView(scene: session.scene, isPaused: session.paused)
+                .ignoresSafeArea()
+
+            hud
+                .allowsHitTesting(false)
+
+            pauseButton
+
+            if session.paused {
+                pauseOverlay
+            }
+            if let result = session.result {
+                ResultOverlay(result: result, onRetry: onRetry, onExit: onExit)
+            }
+        }
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.leftArrow, phases: .down) { _ in
+            session.scene.requestMove(-1)
+            return .handled
+        }
+        .onKeyPress(.rightArrow, phases: .down) { _ in
+            session.scene.requestMove(1)
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "aA"), phases: .down) { _ in
+            session.scene.requestMove(-1)
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "dD"), phases: .down) { _ in
+            session.scene.requestMove(1)
+            return .handled
+        }
+        .onKeyPress(.upArrow, phases: .down) { _ in
+            session.scene.requestJump()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "wW"), phases: .down) { _ in
+            session.scene.requestJump()
+            return .handled
+        }
+        .onKeyPress(.escape, phases: .down) { _ in
+            session.togglePause()
+            return .handled
+        }
+        .onKeyPress(.space, phases: .down) { _ in
+            session.togglePause()
+            return .handled
+        }
+        .onAppear { focused = true }
+        .onDisappear { session.teardown() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { session.setPaused(true) }
+        }
+    }
+
+    // MARK: HUD
+
+    private var hud: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(session.score)")
+                        .font(.system(size: 36, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                    Text("\(session.speedKmh) km/h")
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                Spacer()
+                HStack(spacing: 4) {
+                    ForEach(0..<session.maxLives, id: \.self) { index in
+                        Image(systemName: "car.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(index < session.lives ? Theme.sign.shade(1.7).color : Color.white.opacity(0.2))
+                    }
+                }
+                .padding(.trailing, 54)
+                .padding(.top, 6)
+            }
+
+            if session.combo > 0 {
+                comboBadge
+            }
+
+            if let meters = session.exitDistance {
+                exitChip(meters)
+            }
+
+            Spacer()
+        }
+        .shadow(color: .black.opacity(0.55), radius: 3)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .overlay(alignment: .top) {
+            if let banner = session.banner {
+                SignBanner(text: banner.text, kind: banner.kind)
+                    .padding(.top, 150)
+                    .transition(.scale.combined(with: .opacity))
+                    .id(banner.id)
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: session.banner)
+    }
+
+    private var comboBadge: some View {
+        HStack(spacing: 10) {
+            Text("x\(session.combo)")
+                .font(.system(size: 22, weight: .black, design: .rounded))
+                .foregroundStyle(Theme.amber.color)
+            Capsule()
+                .fill(.white.opacity(0.15))
+                .frame(width: 90, height: 6)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(Theme.amber.color)
+                        .frame(width: 90 * max(0, min(1, session.comboProgress)), height: 6)
+                }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(.black.opacity(0.45)))
+    }
+
+    private func exitChip(_ meters: Int) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 15, weight: .black))
+            Text(meters > 0 ? "SALIDA · \(meters) m" : "SALIDA AHORA")
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.sign.color))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white, lineWidth: 2).padding(2))
+    }
+
+    // MARK: Pausa
+
+    private var pauseButton: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Button {
+                    session.togglePause()
+                } label: {
+                    Image(systemName: session.paused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(.black.opacity(0.45)))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .opacity(session.result == nil ? 1 : 0)
+        .allowsHitTesting(session.result == nil)
+    }
+
+    private var pauseOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text("Pausa")
+                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                PillButton(title: "Continuar", icon: "play.fill") { session.setPaused(false) }
+                PillButton(title: "Reiniciar", icon: "arrow.counterclockwise", style: .secondary) { onRetry() }
+                PillButton(title: "Salir al menú", icon: "house.fill", style: .secondary) { onExit() }
+            }
+            .padding(22)
+            .frame(maxWidth: 340)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.panel.color))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            .padding(24)
+        }
+    }
+}
+
+// MARK: - Resultados
+
+private struct ResultOverlay: View {
+    let result: RunResult
+    let onRetry: () -> Void
+    let onExit: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.65).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Text(result.mode == .daily ? "Ruta diaria" : "Partida libre")
+                    .font(.system(size: 13, weight: .bold))
+                    .tracking(2)
+                    .textCase(.uppercase)
+                    .foregroundStyle(.white.opacity(0.6))
+
+                Text("\(result.score)")
+                    .font(.system(size: 54, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+
+                if result.newBest {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trophy.fill")
+                        Text("Nuevo récord")
+                    }
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Theme.bg.color)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Theme.amber.color))
+                }
+
+                VStack(spacing: 10) {
+                    row("arrow.up.right", "Salidas tomadas", "\(result.exits)")
+                    row("bolt.fill", "Cuasi-choques", "\(result.nearMisses)")
+                    row("road.lanes", "Distancia", "\(result.meters) m")
+                    row("eurosign.circle.fill", "Monedas ganadas", "+\(result.coins)")
+                }
+                .padding(.vertical, 6)
+
+                PillButton(title: "Otra vez", icon: "arrow.counterclockwise") { onRetry() }
+                PillButton(title: "Menú", icon: "house.fill", style: .secondary) { onExit() }
+            }
+            .padding(24)
+            .frame(maxWidth: 380)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.panel.color))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            .padding(24)
+        }
+        .transition(.opacity)
+    }
+
+    private func row(_ icon: String, _ title: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Theme.sign.shade(1.7).color)
+                .frame(width: 24)
+            Text(title)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+            Spacer()
+            Text(value)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+        }
+    }
+}
