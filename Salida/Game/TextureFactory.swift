@@ -397,6 +397,24 @@ enum TextureFactory {
         }
     }
 
+    static func conesImage() -> CGImage? {
+        render(size: CGSize(width: 64, height: 40)) { ctx in
+            let spots = [CGPoint(x: 14, y: 20), CGPoint(x: 32, y: 20), CGPoint(x: 50, y: 20)]
+            for c in spots {
+                ctx.setFillColor(CGColor(gray: 0, alpha: 0.30))
+                ctx.fillEllipse(in: CGRect(x: c.x - 9, y: c.y - 12, width: 20, height: 20))
+                ctx.setFillColor(CGColor(gray: 0.12, alpha: 1))
+                ctx.fillEllipse(in: CGRect(x: c.x - 10, y: c.y - 10, width: 20, height: 20))
+                ctx.setFillColor(CGColor(red: 1.0, green: 0.45, blue: 0.08, alpha: 1))
+                ctx.fillEllipse(in: CGRect(x: c.x - 8, y: c.y - 8, width: 16, height: 16))
+                ctx.setFillColor(CGColor(gray: 1, alpha: 0.95))
+                ctx.fillEllipse(in: CGRect(x: c.x - 5.5, y: c.y - 5.5, width: 11, height: 11))
+                ctx.setFillColor(CGColor(red: 1.0, green: 0.45, blue: 0.08, alpha: 1))
+                ctx.fillEllipse(in: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6))
+            }
+        }
+    }
+
     static func coinImage() -> CGImage? {
         render(size: CGSize(width: 48, height: 48)) { ctx in
             let c = CGPoint(x: 23, y: 25)
@@ -477,6 +495,16 @@ enum TextureFactory {
                 p.addLine(to: CGPoint(x: 33, y: 35))
                 p.closeSubpath()
                 ctx.addPath(p)
+                ctx.fillPath()
+            case .repair:
+                ctx.fillEllipse(in: CGRect(x: 18.5, y: 29, width: 14, height: 14))
+                ctx.fillEllipse(in: CGRect(x: 31.5, y: 29, width: 14, height: 14))
+                let t = CGMutablePath()
+                t.move(to: CGPoint(x: 19.5, y: 34))
+                t.addLine(to: CGPoint(x: 44.5, y: 34))
+                t.addLine(to: CGPoint(x: 32, y: 17))
+                t.closeSubpath()
+                ctx.addPath(t)
                 ctx.fillPath()
             case .double:
                 ctx.setLineWidth(5)

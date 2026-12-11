@@ -91,6 +91,11 @@ final class Renderer3D: ObservableObject {
 
     // MARK: - Escena base
 
+    /// Pausa de verdad: congela también partículas, giros y animaciones del 3D.
+    func setPaused(_ paused: Bool) {
+        scene.isPaused = paused
+    }
+
     private func setupStatic() {
         let camera = SCNCamera()
         camera.fieldOfView = 62
@@ -399,7 +404,8 @@ final class Renderer3D: ObservableObject {
 
     // MARK: - Modelos
 
-    private func buildVehicle(kind: VehicleKind, w: CGFloat, l: CGFloat, body: RGB, accent: RGB) -> SCNNode {
+    private func buildVehicle(kind: VehicleKind, w: CGFloat, l: CGFloat, body: RGB, accent: RGB,
+                              emergency: Bool = false) -> SCNNode {
         let root = SCNNode()
         let bodyMat = mat(body.sk, shiny: 0.9)
         let bodyDark = mat(body.shade(0.8).sk, shiny: 0.6)
@@ -465,6 +471,24 @@ final class Renderer3D: ObservableObject {
             box(w * 0.22, 0.16, 0.06, 0.02, tail, y: 0.78, z: l / 2 + 0.01, x: side * w * 0.3)
         }
 
+        // Luces de emergencia (ambulancia)
+        if emergency {
+            for (i, col) in [SKColor(red: 1, green: 0.1, blue: 0.1, alpha: 1), SKColor(red: 0.15, green: 0.35, blue: 1, alpha: 1)].enumerated() {
+                let bar = SCNNode(geometry: SCNBox(width: w * 0.38, height: 0.22, length: 0.4, chamferRadius: 0.05))
+                let m = SCNMaterial()
+                m.lightingModel = .constant
+                m.diffuse.contents = col
+                m.emission.contents = col
+                bar.geometry?.materials = [m]
+                bar.position = v3((i == 0 ? -1 : 1) * w * 0.22, 2.7, -l * 0.30)
+                let on = SCNAction.fadeOpacity(to: 1, duration: 0.18)
+                let off = SCNAction.fadeOpacity(to: 0.1, duration: 0.18)
+                bar.opacity = i == 0 ? 1 : 0.1
+                bar.runAction(.repeatForever(.sequence(i == 0 ? [off, on] : [on, off])))
+                root.addChildNode(bar)
+            }
+        }
+
         // Sombra
         let blob = SCNPlane(width: w * 1.5, height: l * 1.25)
         let bm = SCNMaterial()
@@ -527,6 +551,25 @@ final class Renderer3D: ObservableObject {
             fillNode.position = v3(0, sin(angle) * l * 0.25 - 0.02, l * 0.04)
             fillNode.eulerAngles = v3(angle * 0.9, 0, 0)
             root.addChildNode(fillNode)
+        case 3:
+            // Obras: tres conos naranjas con banda blanca
+            let orange = mat(SKColor(red: 1.0, green: 0.45, blue: 0.08, alpha: 1), shiny: 0.5)
+            let white = mat(SKColor(white: 0.95, alpha: 1), shiny: 0.4)
+            let base = mat(SKColor(white: 0.1, alpha: 1), shiny: 0.2)
+            for x in [-1.0, 0.0, 1.0] as [CGFloat] {
+                let b = SCNNode(geometry: SCNBox(width: 0.75, height: 0.08, length: 0.75, chamferRadius: 0.03))
+                b.geometry?.materials = [base]
+                b.position = v3(x * w * 0.3, 0.04, 0)
+                root.addChildNode(b)
+                let cone = SCNNode(geometry: SCNCone(topRadius: 0.06, bottomRadius: 0.3, height: 1.0))
+                cone.geometry?.materials = [orange]
+                cone.position = v3(x * w * 0.3, 0.58, 0)
+                root.addChildNode(cone)
+                let band = SCNNode(geometry: SCNCone(topRadius: 0.13, bottomRadius: 0.18, height: 0.2))
+                band.geometry?.materials = [white]
+                band.position = v3(x * w * 0.3, 0.68, 0)
+                root.addChildNode(band)
+            }
         default:
             let plane = SCNPlane(width: w, height: l)
             let key = kind == 0 ? "pothole" : "crack"
@@ -714,7 +757,8 @@ final class Renderer3D: ObservableObject {
             if let existing = carNodes[c.id] {
                 node = existing
             } else {
-                node = buildVehicle(kind: c.kind, w: c.w * k, l: c.l * k, body: c.body, accent: c.accent)
+                node = buildVehicle(kind: c.kind, w: c.w * k, l: c.l * k, body: c.body, accent: c.accent,
+                                    emergency: c.emergency)
                 entities.addChildNode(node)
                 carNodes[c.id] = node
             }

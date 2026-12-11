@@ -29,6 +29,9 @@ struct Game3DView: View {
                     .contentShape(Rectangle())
                     .gesture(controls(width: geo.size.width))
             }
+            .onChange(of: session.paused) { _, paused in
+                renderer.setPaused(paused)
+            }
             .background(alignment: .center) {
                 SpriteView(scene: session.scene, isPaused: session.paused)
                     .frame(width: 390, height: 844)

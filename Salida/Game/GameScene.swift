@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp
+    case pothole, crack, ramp, cones
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -533,6 +533,12 @@ final class GameScene: SKScene {
         }
         pickups.removeAll()
         targetLane = 1
+        if lives < car.lives {
+            lives += 1
+            emit(.lives(lives))
+            emit(.banner("Tramo superado: +1 vida", .good))
+            engine?.play(.exit)
+        }
         flash(color: SKColor.white, alpha: 0.5)
         beginStage(stage + 1)
         rowGrace = 1.6
@@ -550,7 +556,7 @@ final class GameScene: SKScene {
         var dt = currentTime - lastTime
         lastTime = currentTime
         dt = min(max(dt, 0), 1.0 / 20.0)
-        guard isSetUp, running, dt > 0 else { return }
+        guard isSetUp, running, !isPaused, dt > 0 else { return }
         step(dt)
         onFrame?()
     }
@@ -734,10 +740,19 @@ final class GameScene: SKScene {
             hazardLane = spawnHazard(lanes: lanes, gap: gap)
         }
 
+        // Se consumen siempre los mismos números aleatorios, pierda vidas o no el
+        // jugador, para que la ruta diaria sea idéntica para todos.
         rowsSincePower += 1
-        if rowsSincePower >= 7 && Double.random(in: 0..<1, using: &rng) < 0.22 {
+        let pRoll = Double.random(in: 0..<1, using: &rng)
+        let pLane = Double.random(in: 0..<1, using: &rng)
+        let pKind = Double.random(in: 0..<1, using: &rng)
+        let pRepair = Double.random(in: 0..<1, using: &rng)
+        let lost = max(0, car.lives - lives)
+        if rowsSincePower >= (lost > 0 ? 4 : 7) && pRoll < (lost > 0 ? 0.32 : 0.22) {
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
-            if spawnPickup(lanes: lanes, baseY: size.height + laneW * 1.4 + 20 * unit) {
+            let wantsRepair = lost > 0 && pRepair < (lost >= 2 ? 0.7 : 0.45)
+            if spawnPickup(lanes: lanes, baseY: size.height + laneW * 1.4 + 20 * unit,
+                           laneRoll: pLane, kindRoll: pKind, repair: wantsRepair) {
                 rowsSincePower = 0
             }
         }
@@ -748,15 +763,34 @@ final class GameScene: SKScene {
         let colors = CarCatalog.traffic[idx]
         let sz = vehicleSize(kind)
         clearUnder(lane: lane, y: y, halfHeight: sz.height / 2)
-        let tex = texture("v-\(kind.rawValue)-\(idx)") {
-            TextureFactory.vehicleImage(size: sz, body: colors.0, accent: colors.1, kind: kind)
+        let emergency = kind == .van && Double.random(in: 0..<1, using: &rng) < 0.12
+        let bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : colors.0
+        let accentColor = emergency ? RGB(0.85, 0.12, 0.14) : colors.1
+        let tex = texture("v-\(kind.rawValue)-\(emergency ? "amb" : String(idx))") {
+            TextureFactory.vehicleImage(size: sz, body: bodyColor, accent: accentColor, kind: kind)
         }
         let node = SKSpriteNode(texture: tex, size: sz)
         node.position = CGPoint(x: laneX(lane), y: y)
+        if emergency {
+            for (i, col) in [SKColor.red, SKColor.blue].enumerated() {
+                let light = SKSpriteNode(color: col, size: CGSize(width: sz.width * 0.30, height: sz.width * 0.12))
+                light.position = CGPoint(x: (i == 0 ? -1 : 1) * sz.width * 0.18, y: sz.height * 0.2)
+                light.zPosition = 1
+                light.alpha = i == 0 ? 1 : 0.1
+                light.run(SKAction.repeatForever(SKAction.sequence([
+                    SKAction.fadeAlpha(to: i == 0 ? 0.1 : 1, duration: 0.18),
+                    SKAction.fadeAlpha(to: i == 0 ? 1 : 0.1, duration: 0.18)
+                ])))
+                node.addChild(light)
+            }
+        }
         vehiclesNode.addChild(node)
         let vehicle = Vehicle(node: node, kind: kind, laneIndex: lane)
         vehicle.body = colors.0
         vehicle.accent = colors.1
+        vehicle.emergency = emergency
+        vehicle.body = bodyColor
+        vehicle.accent = accentColor
         vehicles.append(vehicle)
     }
 
@@ -1089,7 +1123,7 @@ final class GameScene: SKScene {
     }
 
     func requestJump() {
-        guard running, !finished, !dying, !airborne, jumpCooldown <= 0 else { return }
+        guard running, !finished, !dying, !isPaused, !airborne, jumpCooldown <= 0 else { return }
         startJump(big: false)
     }
 
@@ -1171,10 +1205,12 @@ final class GameScene: SKScene {
         if roll >= 0.80 && sinceRamp > 10 {
             kind = .ramp
             sinceRamp = 0
-        } else if roll < 0.55 {
+        } else if roll < 0.52 {
             kind = .pothole
-        } else {
+        } else if roll < 0.70 {
             kind = .crack
+        } else {
+            kind = .cones
         }
         let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
 
@@ -1190,6 +1226,9 @@ final class GameScene: SKScene {
         case .ramp:
             sz = CGSize(width: laneW * 0.72, height: laneW * 1.0)
             tex = texture("ramp") { TextureFactory.rampImage() }
+        case .cones:
+            sz = CGSize(width: laneW * 0.86, height: laneW * 0.54)
+            tex = texture("cones") { TextureFactory.conesImage() }
         }
         let node = SKSpriteNode(texture: tex, size: sz)
         node.position = CGPoint(x: laneX(lane), y: size.height + 20 * unit + gap * 0.5 + sz.height / 2)
@@ -1246,6 +1285,15 @@ final class GameScene: SKScene {
             haptic(heavy: false)
             engine?.play(.thud)
             floatText("Grieta", at: at, color: SKColor(red: 1, green: 0.7, blue: 0.5, alpha: 1), fontSize: 18)
+        case .cones:
+            launch = min(launch, 0.62)
+            combo = 0
+            comboTimer = 0
+            emit(.combo(0, 0))
+            shake(0.45)
+            haptic(heavy: false)
+            engine?.play(.thud)
+            floatText("¡Obras!", at: at, color: SKColor(red: 1, green: 0.6, blue: 0.2, alpha: 1), fontSize: 20)
         case .ramp:
             startJump(big: true)
         }
@@ -1253,11 +1301,11 @@ final class GameScene: SKScene {
 
     // MARK: - Potenciadores
 
-    private func spawnPickup(lanes: [Int], baseY: CGFloat) -> Bool {
+    private func spawnPickup(lanes: [Int], baseY: CGFloat, laneRoll: Double, kindRoll: Double, repair: Bool) -> Bool {
         guard !lanes.isEmpty else { return false }
-        let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
-        let kinds = PowerKind.allCases
-        let kind = kinds[Int.random(in: 0..<kinds.count, using: &rng)]
+        let lane = lanes[min(lanes.count - 1, Int(laneRoll * Double(lanes.count)))]
+        let kinds = PowerKind.allCases.filter { $0 != .repair }
+        let kind = repair ? PowerKind.repair : kinds[min(kinds.count - 1, Int(kindRoll * Double(kinds.count)))]
         let tex = texture("power-\(kind.rawValue)") { TextureFactory.powerImage(kind) }
         let s = laneW * 0.72
         let node = SKSpriteNode(texture: tex, size: CGSize(width: s, height: s))
@@ -1299,6 +1347,9 @@ final class GameScene: SKScene {
         case .shield: shieldOn = true
         case .turbo: turboTime = turboDuration
         case .double: doubleTime = doubleDuration
+        case .repair:
+            lives = min(car.lives, lives + 1)
+            emit(.lives(lives))
         }
         engine?.play(.exit)
         haptic(heavy: false)
@@ -1502,7 +1553,7 @@ final class GameScene: SKScene {
 
     /// Mueve un carril a la izquierda (-1) o a la derecha (+1).
     func requestMove(_ delta: Int) {
-        guard running, !finished, !dying else { return }
+        guard running, !finished, !dying, !isPaused else { return }
         let maxLane = exitOpen ? 4 : 3
         let next = targetLane + delta
         guard next >= 0, next <= maxLane else { return }
@@ -1597,6 +1648,7 @@ struct Snapshot3D {
         let accent: RGB
         let alpha: CGFloat
         let rot: CGFloat
+        let emergency: Bool
     }
 
     struct Spot {
@@ -1667,7 +1719,7 @@ extension GameScene {
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
-                           alpha: v.node.alpha, rot: v.node.zRotation)
+                           alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency)
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
@@ -1686,6 +1738,7 @@ extension GameScene {
             case .pothole: kind = 0
             case .crack: kind = 1
             case .ramp: kind = 2
+            case .cones: kind = 3
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)

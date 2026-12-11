@@ -65,6 +65,8 @@ final class Vehicle {
     /// Colores de la carrocería (los usa la vista 3D).
     var body = RGB(0.5, 0.5, 0.5)
     var accent = RGB(0.1, 0.1, 0.1)
+    /// Ambulancia: lleva luces de emergencia parpadeando.
+    var emergency = false
 
     init(node: SKSpriteNode, kind: VehicleKind, laneIndex: Int) {
         self.node = node
@@ -76,7 +78,7 @@ final class Vehicle {
 
 /// Potenciadores que se recogen en la carretera.
 enum PowerKind: Int, CaseIterable {
-    case magnet, shield, turbo, double
+    case magnet, shield, turbo, double, repair
 
     var title: String {
         switch self {
@@ -84,6 +86,7 @@ enum PowerKind: Int, CaseIterable {
         case .shield: return "Escudo"
         case .turbo: return "Turbo"
         case .double: return "Puntos x2"
+        case .repair: return "+1 vida"
         }
     }
 
@@ -93,6 +96,7 @@ enum PowerKind: Int, CaseIterable {
         case .shield: return "shield.fill"
         case .turbo: return "bolt.fill"
         case .double: return "multiply.circle.fill"
+        case .repair: return "heart.fill"
         }
     }
 
@@ -102,6 +106,7 @@ enum PowerKind: Int, CaseIterable {
         case .shield: return RGB(0.25, 0.65, 1.00)
         case .turbo: return RGB(1.00, 0.62, 0.10)
         case .double: return RGB(0.70, 0.40, 1.00)
+        case .repair: return RGB(0.20, 0.78, 0.45)
         }
     }
 }

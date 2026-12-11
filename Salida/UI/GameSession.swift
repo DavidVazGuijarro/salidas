@@ -106,6 +106,7 @@ final class GameSession: ObservableObject {
     func setPaused(_ value: Bool) {
         guard result == nil else { return }
         paused = value
+        scene.isPaused = value
         scene.muteEngine(value)
     }
 
