@@ -55,6 +55,15 @@ final class Renderer3D: ObservableObject {
     private var rainNode: SCNNode?
     private var exitRoot: SCNNode?
     private var exitBuiltFor = -1
+    private var shieldFx = SCNNode()
+    private var flameFx = SCNNode()
+    private var magnetFx = SCNNode()
+    private let speedLines = SCNNode()
+    private var speedPS: SCNParticleSystem?
+    private var pickupNodes: [ObjectIdentifier: SCNNode] = [:]
+    private var camRoll: CGFloat = 0
+    private var landKick: CGFloat = 0
+    private var wasAirborne = false
 
     private var carNodes: [ObjectIdentifier: SCNNode] = [:]
     private var coinNodes: [ObjectIdentifier: SCNNode] = [:]
@@ -90,9 +99,6 @@ final class Renderer3D: ObservableObject {
         cameraNode.camera = camera
         cameraNode.position = v3(0, 6.3, 12)
         aimNode.position = v3(0, 1.4, -12)
-        let look = SCNLookAtConstraint(target: aimNode)
-        look.isGimbalLockEnabled = true
-        cameraNode.constraints = [look]
 
         let ambient = SCNLight()
         ambient.type = .ambient
@@ -115,6 +121,23 @@ final class Renderer3D: ObservableObject {
         root.addChildNode(entities)
         root.addChildNode(fxRoot)
         scene.fogColor = SKColor(white: 0.8, alpha: 1)
+
+        // Líneas de velocidad: rayitas que vuelan hacia la cámara
+        let ps = SCNParticleSystem()
+        ps.birthRate = 0
+        ps.particleLifeSpan = 0.7
+        ps.particleVelocity = 75
+        ps.emittingDirection = v3(0, 0, 1)
+        ps.emitterShape = SCNBox(width: 28, height: 9, length: 1, chamferRadius: 0)
+        ps.particleImage = TextureFactory.dropImage()
+        ps.particleSize = 0.05
+        ps.stretchFactor = 1.8
+        ps.particleColor = SKColor(white: 1, alpha: 0.3)
+        ps.blendMode = .additive
+        speedLines.position = v3(0, 4, -46)
+        speedLines.addParticleSystem(ps)
+        root.addChildNode(speedLines)
+        speedPS = ps
     }
 
     // MARK: - Materiales y texturas
@@ -543,6 +566,7 @@ final class Renderer3D: ObservableObject {
         headlight = SCNNode()
         headlight.position = v3(0, 1.6, -l / 2)
         node.addChildNode(headlight)
+        buildPlayerFx(node, w: w, l: l)
         entities.addChildNode(node)
         playerNode = node
 
@@ -559,6 +583,74 @@ final class Renderer3D: ObservableObject {
         playerBlob.opacity = 0.8
         entities.addChildNode(playerBlob)
         configuredKey = ""   // vuelve a montar luces con la nueva cabeza
+    }
+
+    private func buildPlayerFx(_ node: SCNNode, w: CGFloat, l: CGFloat) {
+        func glass(_ c: SKColor, _ t: CGFloat) -> SCNMaterial {
+            let m = SCNMaterial()
+            m.lightingModel = .constant
+            m.diffuse.contents = c
+            m.transparency = t
+            m.blendMode = .add
+            m.isDoubleSided = true
+            m.writesToDepthBuffer = false
+            return m
+        }
+
+        shieldFx = SCNNode(geometry: SCNSphere(radius: l * 0.62))
+        shieldFx.geometry?.materials = [glass(SKColor(red: 0.25, green: 0.65, blue: 1, alpha: 1), 0.30)]
+        shieldFx.position = v3(0, 0.9, 0)
+        shieldFx.scale = v3(1, 0.8, 1)
+        shieldFx.isHidden = true
+        node.addChildNode(shieldFx)
+
+        flameFx = SCNNode()
+        for side in [-1.0, 1.0] as [CGFloat] {
+            let cone = SCNNode(geometry: SCNCone(topRadius: 0, bottomRadius: 0.32, height: 2.4))
+            cone.geometry?.materials = [glass(SKColor(red: 1, green: 0.55, blue: 0.08, alpha: 1), 0.9)]
+            cone.eulerAngles = v3(.pi / 2, 0, 0)
+            cone.position = v3(side * w * 0.3, 0.75, l / 2 + 1.2)
+            flameFx.addChildNode(cone)
+        }
+        flameFx.isHidden = true
+        node.addChildNode(flameFx)
+
+        magnetFx = SCNNode(geometry: SCNTorus(ringRadius: 2.5, pipeRadius: 0.08))
+        magnetFx.geometry?.materials = [glass(SKColor(red: 0.95, green: 0.25, blue: 0.35, alpha: 1), 0.85)]
+        magnetFx.position = v3(0, 0.6, 0)
+        magnetFx.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 1.6)))
+        magnetFx.isHidden = true
+        node.addChildNode(magnetFx)
+    }
+
+    private func buildPickup(kind: Int) -> SCNNode {
+        let pk = PowerKind(rawValue: kind) ?? .magnet
+        let root = SCNNode()
+
+        let plane = SCNPlane(width: 2.2, height: 2.2)
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = cached("power-\(kind)") { TextureFactory.powerImage(pk) }
+        m.isDoubleSided = true
+        plane.materials = [m]
+        let icon = SCNNode(geometry: plane)
+        icon.position = v3(0, 1.7, 0)
+        icon.constraints = [SCNBillboardConstraint()]
+        icon.runAction(.repeatForever(.sequence([
+            .moveBy(x: 0, y: 0.35, z: 0, duration: 0.6),
+            .moveBy(x: 0, y: -0.35, z: 0, duration: 0.6)
+        ])))
+        root.addChildNode(icon)
+
+        let ring = SCNNode(geometry: SCNTorus(ringRadius: 1.0, pipeRadius: 0.06))
+        let rm = SCNMaterial()
+        rm.lightingModel = .constant
+        rm.diffuse.contents = pk.color.shade(1.3).sk
+        ring.geometry?.materials = [rm]
+        ring.position = v3(0, 0.15, 0)
+        ring.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 1.4)))
+        root.addChildNode(ring)
+        return root
     }
 
     // MARK: - Fotograma
@@ -591,6 +683,7 @@ final class Renderer3D: ObservableObject {
         syncCars(s, k: k, wx: wx, wz: wz)
         syncCoins(s, wx: wx, wz: wz)
         syncGround(s, k: k, wx: wx, wz: wz)
+        syncPickups(s, wx: wx, wz: wz)
         syncExit(s, k: k, wz: wz)
         syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 2.0) * s.jump, game: game)
     }
@@ -600,6 +693,13 @@ final class Renderer3D: ObservableObject {
         node.position = v3(wx, jumpHeight, 0)
         node.eulerAngles = v3(s.big ? 0.22 * s.jump : 0, s.yaw, 0)
         node.isHidden = s.hidden
+        shieldFx.isHidden = !s.shield
+        flameFx.isHidden = !s.turbo
+        magnetFx.isHidden = !s.magnet
+        if s.turbo {
+            let f = CGFloat.random(in: 0.75...1.25)
+            flameFx.scale = v3(1, 1, f)
+        }
         playerBlob.position = v3(wx, 0.05, 0)
         let shrink = 1 - 0.35 * min(1, jumpHeight / 3)
         playerBlob.scale = v3(shrink, shrink, 1)
@@ -619,6 +719,8 @@ final class Renderer3D: ObservableObject {
                 carNodes[c.id] = node
             }
             node.position = v3(wx(c.x), 0, wz(c.y))
+            node.opacity = c.alpha
+            node.eulerAngles = v3(0, c.rot, 0)
         }
         for (id, node) in carNodes where !seen.contains(id) {
             node.removeFromParentNode()
@@ -646,6 +748,33 @@ final class Renderer3D: ObservableObject {
             if abs(node.position.z) < 4 {
                 node.runAction(.sequence([
                     .group([.scale(to: 1.9, duration: 0.18), .fadeOut(duration: 0.18)]),
+                    .removeFromParentNode()
+                ]))
+            } else {
+                node.removeFromParentNode()
+            }
+        }
+    }
+
+    private func syncPickups(_ s: Snapshot3D, wx: (CGFloat) -> CGFloat, wz: (CGFloat) -> CGFloat) {
+        var seen = Set<ObjectIdentifier>()
+        for p in s.pickups {
+            seen.insert(p.id)
+            let node: SCNNode
+            if let existing = pickupNodes[p.id] {
+                node = existing
+            } else {
+                node = buildPickup(kind: p.kind)
+                entities.addChildNode(node)
+                pickupNodes[p.id] = node
+            }
+            node.position = v3(wx(p.x), 0, wz(p.y))
+        }
+        for (id, node) in pickupNodes where !seen.contains(id) {
+            pickupNodes[id] = nil
+            if abs(node.position.z) < 4 {
+                node.runAction(.sequence([
+                    .group([.scale(to: 2.2, duration: 0.25), .fadeOut(duration: 0.25)]),
                     .removeFromParentNode()
                 ]))
             } else {
@@ -739,9 +868,24 @@ final class Renderer3D: ObservableObject {
     }
 
     private func syncCamera(_ s: Snapshot3D, playerWX: CGFloat, jump: CGFloat, game: GameScene) {
+        let previous = camX
         camX += (playerWX * 0.6 - camX) * 0.14
-        var pos = v3(camX, 6.4 + jump * 0.35, 12.5)
+        let lateral = camX - previous
 
+        // Inclinación hacia el lado del giro y golpe al aterrizar
+        camRoll += (max(-0.09, min(0.09, lateral * 0.5)) - camRoll) * 0.18
+        let airborne = s.jump > 0.3
+        if wasAirborne && s.jump < 0.05 { landKick = 1 }
+        wasAirborne = airborne
+        landKick *= 0.86
+
+        // A más velocidad, la cámara se acerca y el campo de visión se abre
+        let rel = max(0, s.speed / max(1, s.unit) - 380)
+        let speedK = min(1, rel / 500)
+        let baseY = 6.4 + jump * 0.35 - landKick * 0.55
+        let baseZ = 12.5 - 1.6 * speedK
+
+        var pos = v3(camX, baseY, baseZ)
         let kick = game.consumeShake()
         if kick > 0 {
             shakeAmp = max(shakeAmp, 0.28 * min(1.2, kick))
@@ -749,15 +893,20 @@ final class Renderer3D: ObservableObject {
         }
         if shakeT > 0 {
             let a = shakeAmp * shakeT
-            pos = v3(camX + CGFloat.random(in: -a...a), 6.4 + jump * 0.35 + CGFloat.random(in: -a...a), 12.5)
+            pos = v3(camX + CGFloat.random(in: -a...a), baseY + CGFloat.random(in: -a...a), baseZ)
             shakeT = max(0, shakeT - 0.07)
             if shakeT == 0 { shakeAmp = 0 }
         }
         cameraNode.position = pos
-        aimNode.position = v3(camX * 0.8 + (playerWX - camX) * 0.3, 1.3 + jump * 0.2, -12)
+        let aim = v3(camX * 0.8 + (playerWX - camX) * 0.3, 1.3 + jump * 0.2, -12)
+        aimNode.position = aim
+        cameraNode.look(at: aim, up: v3(sin(camRoll), cos(camRoll), 0), localFront: v3(0, 0, -1))
 
-        let rel = max(0, s.speed / max(1, s.unit) - 380)
-        cameraNode.camera?.fieldOfView = 60 + min(14, rel / 45)
+        cameraNode.camera?.fieldOfView = 60 + min(14, rel / 45) + (s.turbo ? 9 : 0)
+
+        // Líneas de velocidad
+        let lines = max(0, min(1, (s.speed / max(1, s.unit) - 450) / 400))
+        speedPS?.birthRate = 150 * lines + (s.turbo ? 160 : 0)
     }
 
     // MARK: - Textos flotantes

@@ -15,6 +15,9 @@ struct RunResult: Equatable {
     var coins = 0
     var mode: GameMode = .free
     var newBest = false
+    /// Monedas de bonificación por misiones completadas en esta partida.
+    var missionBonus = 0
+    var missionsDone: [String] = []
 }
 
 enum BannerKind {
@@ -30,6 +33,7 @@ enum SceneEvent {
     case speed(Int)
     case banner(String, BannerKind)
     case exitDistance(Int?)
+    case powers([PowerStatus])
     case finished(RunResult)
 }
 
@@ -67,4 +71,44 @@ final class Vehicle {
         self.kind = kind
         self.laneIndex = laneIndex
     }
+}
+
+
+/// Potenciadores que se recogen en la carretera.
+enum PowerKind: Int, CaseIterable {
+    case magnet, shield, turbo, double
+
+    var title: String {
+        switch self {
+        case .magnet: return "Imán de monedas"
+        case .shield: return "Escudo"
+        case .turbo: return "Turbo"
+        case .double: return "Puntos x2"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .magnet: return "magnet"
+        case .shield: return "shield.fill"
+        case .turbo: return "bolt.fill"
+        case .double: return "multiply.circle.fill"
+        }
+    }
+
+    var color: RGB {
+        switch self {
+        case .magnet: return RGB(0.93, 0.25, 0.30)
+        case .shield: return RGB(0.25, 0.65, 1.00)
+        case .turbo: return RGB(1.00, 0.62, 0.10)
+        case .double: return RGB(0.70, 0.40, 1.00)
+        }
+    }
+}
+
+struct PowerStatus: Equatable, Identifiable {
+    let kind: PowerKind
+    /// 0...1 del tiempo restante (el escudo siempre marca 1 hasta que se rompe).
+    let fraction: Double
+    var id: Int { kind.rawValue }
 }

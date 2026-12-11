@@ -13,6 +13,20 @@ private final class Coin {
     }
 }
 
+/// Potenciador recogible: viaja con el tráfico.
+private final class Pickup {
+    let node: SKSpriteNode
+    let lane: Int
+    let kind: PowerKind
+    var taken = false
+
+    init(node: SKSpriteNode, lane: Int, kind: PowerKind) {
+        self.node = node
+        self.lane = lane
+        self.kind = kind
+    }
+}
+
 private enum HazardKind {
     case pothole, crack, ramp
 }
@@ -118,6 +132,17 @@ final class GameScene: SKScene {
     private var coins: [Coin] = []
     private var hazards: [Hazard] = []
     private var sinceRamp = 0.0
+    private var pickups: [Pickup] = []
+    private var rowsSincePower = 0
+    private var magnetTime = 0.0
+    private var turboTime = 0.0
+    private var doubleTime = 0.0
+    private var shieldOn = false
+    private var turboBoost: CGFloat = 0
+    private var lastPowers: [PowerStatus] = []
+    private let magnetDuration = 9.0
+    private let turboDuration = 5.0
+    private let doubleDuration = 10.0
     private var shadow: SKShapeNode!
     private var airborne = false
     private var airBig = false
@@ -503,6 +528,10 @@ final class GameScene: SKScene {
             h.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
         hazards.removeAll()
+        for pk in pickups {
+            pk.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
+        }
+        pickups.removeAll()
         targetLane = 1
         flash(color: SKColor.white, alpha: 0.5)
         beginStage(stage + 1)
@@ -531,7 +560,7 @@ final class GameScene: SKScene {
     }
 
     private func targetSpeed() -> CGFloat {
-        CGFloat((380 + min(520, elapsed * 3.0) + Double(stage) * 25)) * unit
+        CGFloat((380 + min(520, elapsed * 3.0) + Double(stage) * 25)) * unit * (1 + turboBoost)
     }
 
     private func scrollWorld() {
@@ -556,6 +585,8 @@ final class GameScene: SKScene {
 
         elapsed += dt
         stageTime += dt
+        let scoreBefore = score
+        tickPowers(dt)
         launch = min(1, launch + dt / 1.6)
         roadSpeed = targetSpeed() * CGFloat(easeOut(launch))
         distance += roadSpeed * cdt
@@ -568,7 +599,8 @@ final class GameScene: SKScene {
 
         let rel = roadSpeed * closing * cdt
         for v in vehicles { v.node.position.y -= rel }
-        updateCoins(rel)
+        updateCoins(rel, cdt)
+        updatePickups(rel)
         sinceRamp += dt
         hazardLogic(rel)
 
@@ -577,6 +609,7 @@ final class GameScene: SKScene {
         collisions(dt)
         comboLogic(dt)
 
+        if doubleTime > 0 { score += max(0, score - scoreBefore) }
         engine?.setIntensity(Double(roadSpeed / unit) / 950)
         hudTick(dt)
     }
@@ -607,6 +640,7 @@ final class GameScene: SKScene {
         hudAcc += dt
         guard hudAcc >= 0.1 else { return }
         hudAcc = 0
+        publishPowers()
 
         let s = Int(score)
         if s != lastScore {
@@ -693,10 +727,19 @@ final class GameScene: SKScene {
         }
         let coinLane = spawnCoins(in: free, baseY: size.height + laneW * 1.4 + 20 * unit)
 
+        var hazardLane: Int?
         let hazardChance = min(0.55, 0.30 + 0.03 * Double(level))
         if Double.random(in: 0..<1, using: &rng) < hazardChance {
             let lanes = free.sorted().filter { $0 != coinLane }
-            spawnHazard(lanes: lanes, gap: gap)
+            hazardLane = spawnHazard(lanes: lanes, gap: gap)
+        }
+
+        rowsSincePower += 1
+        if rowsSincePower >= 7 && Double.random(in: 0..<1, using: &rng) < 0.22 {
+            let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
+            if spawnPickup(lanes: lanes, baseY: size.height + laneW * 1.4 + 20 * unit) {
+                rowsSincePower = 0
+            }
         }
     }
 
@@ -890,13 +933,17 @@ final class GameScene: SKScene {
             if abs(vp.y - p.y) < (vs.height + ps.height) / 2 {
                 let gap = abs(vp.x - p.x) - (vs.width + ps.width) / 2
                 v.minGap = min(v.minGap, gap)
-                if !v.hit && invulnerable <= 0 && !flyingHigh {
+                if !v.hit && !flyingHigh && (invulnerable <= 0 || turboTime > 0) {
                     let vRect = CGRect(x: vp.x - vs.width * 0.44, y: vp.y - vs.height * 0.46,
                                        width: vs.width * 0.88, height: vs.height * 0.92)
                     if pRect.intersects(vRect) {
                         v.hit = true
-                        hurt()
-                        if dying { return }
+                        if turboTime > 0 {
+                            smash(v)
+                        } else {
+                            hurt()
+                            if dying { return }
+                        }
                     }
                 }
             }
@@ -966,6 +1013,17 @@ final class GameScene: SKScene {
 
     /// Quita una vida (choque o salida perdida).
     private func hurt() {
+        if shieldOn {
+            shieldOn = false
+            invulnerable = 1.0
+            haptic(heavy: true)
+            engine?.play(.thud)
+            shake(0.6)
+            flash(color: PowerKind.shield.color.sk, alpha: 0.35)
+            emit(.banner("Escudo roto", .info))
+            publishPowers(force: true)
+            return
+        }
         lives -= 1
         combo = 0
         comboTimer = 0
@@ -1105,8 +1163,9 @@ final class GameScene: SKScene {
 
     /// Coloca un obstáculo de suelo a mitad de camino entre dos filas, en un carril
     /// libre que no sea el de las monedas de esta fila.
-    private func spawnHazard(lanes: [Int], gap: CGFloat) {
-        guard !lanes.isEmpty else { return }
+    @discardableResult
+    private func spawnHazard(lanes: [Int], gap: CGFloat) -> Int? {
+        guard !lanes.isEmpty else { return nil }
         let roll = Double.random(in: 0..<1, using: &rng)
         let kind: HazardKind
         if roll >= 0.80 && sinceRamp > 10 {
@@ -1137,6 +1196,7 @@ final class GameScene: SKScene {
         node.zPosition = 0.2
         vehiclesNode.addChild(node)
         hazards.append(Hazard(node: node, kind: kind, lane: lane))
+        return lane
     }
 
     /// Retira monedas y obstáculos de suelo que quedarían bajo un vehículo nuevo.
@@ -1154,6 +1214,12 @@ final class GameScene: SKScene {
             }
         }
         coins.removeAll { $0.node.parent == nil && !$0.taken }
+        for pk in pickups where pk.lane == lane {
+            if abs(pk.node.position.y - y) < halfHeight + pk.node.size.height / 2 + margin {
+                pk.node.removeFromParent()
+            }
+        }
+        pickups.removeAll { $0.node.parent == nil }
     }
 
     private func hit(_ h: Hazard) {
@@ -1185,6 +1251,109 @@ final class GameScene: SKScene {
         }
     }
 
+    // MARK: - Potenciadores
+
+    private func spawnPickup(lanes: [Int], baseY: CGFloat) -> Bool {
+        guard !lanes.isEmpty else { return false }
+        let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
+        let kinds = PowerKind.allCases
+        let kind = kinds[Int.random(in: 0..<kinds.count, using: &rng)]
+        let tex = texture("power-\(kind.rawValue)") { TextureFactory.powerImage(kind) }
+        let s = laneW * 0.72
+        let node = SKSpriteNode(texture: tex, size: CGSize(width: s, height: s))
+        node.position = CGPoint(x: laneX(lane), y: baseY)
+        node.zPosition = 0.6
+        node.run(SKAction.repeatForever(SKAction.sequence([
+            SKAction.scale(to: 1.12, duration: 0.5),
+            SKAction.scale(to: 0.94, duration: 0.5)
+        ])))
+        vehiclesNode.addChild(node)
+        pickups.append(Pickup(node: node, lane: lane, kind: kind))
+        return true
+    }
+
+    private func updatePickups(_ rel: CGFloat) {
+        let p = player.position
+        var keep: [Pickup] = []
+        for pk in pickups {
+            pk.node.position.y -= rel
+            let cp = pk.node.position
+            if abs(cp.x - p.x) < carW * 0.85 && abs(cp.y - p.y) < player.size.height * 0.55 + pk.node.size.height * 0.5 {
+                collect(pk.kind)
+                pk.taken = true
+                pk.node.removeFromParent()
+                continue
+            }
+            if cp.y < -60 {
+                pk.node.removeFromParent()
+            } else {
+                keep.append(pk)
+            }
+        }
+        pickups = keep
+    }
+
+    private func collect(_ kind: PowerKind) {
+        switch kind {
+        case .magnet: magnetTime = magnetDuration
+        case .shield: shieldOn = true
+        case .turbo: turboTime = turboDuration
+        case .double: doubleTime = doubleDuration
+        }
+        engine?.play(.exit)
+        haptic(heavy: false)
+        flash(color: kind.color.sk, alpha: 0.25)
+        emit(.banner(kind.title, .good))
+        publishPowers(force: true)
+    }
+
+    private func tickPowers(_ dt: Double) {
+        let hadTurbo = turboTime > 0
+        magnetTime = max(0, magnetTime - dt)
+        turboTime = max(0, turboTime - dt)
+        doubleTime = max(0, doubleTime - dt)
+        if hadTurbo && turboTime == 0 {
+            invulnerable = max(invulnerable, 1.0)
+        }
+        let goal: CGFloat = turboTime > 0 ? 0.32 : 0
+        turboBoost += (goal - turboBoost) * min(1, CGFloat(dt) * 2.5)
+    }
+
+    private func currentPowers() -> [PowerStatus] {
+        var list: [PowerStatus] = []
+        if shieldOn { list.append(PowerStatus(kind: .shield, fraction: 1)) }
+        if turboTime > 0 { list.append(PowerStatus(kind: .turbo, fraction: turboTime / turboDuration)) }
+        if magnetTime > 0 { list.append(PowerStatus(kind: .magnet, fraction: magnetTime / magnetDuration)) }
+        if doubleTime > 0 { list.append(PowerStatus(kind: .double, fraction: doubleTime / doubleDuration)) }
+        return list
+    }
+
+    private func publishPowers(force: Bool = false) {
+        let now = currentPowers()
+        guard force || now != lastPowers else { return }
+        lastPowers = now
+        emit(.powers(now))
+    }
+
+    /// Con turbo se embiste el tráfico: el coche sale despedido y da puntos.
+    private func smash(_ v: Vehicle) {
+        score += 60
+        let side: CGFloat = v.node.position.x < player.position.x ? -1 : 1
+        floatText("¡Embestida! +60", at: CGPoint(x: v.node.position.x, y: v.node.position.y),
+                  color: PowerKind.turbo.color.sk, fontSize: 22)
+        haptic(heavy: true)
+        engine?.play(.thud)
+        shake(0.5)
+        v.node.run(SKAction.sequence([
+            SKAction.group([
+                SKAction.moveBy(x: side * 140 * unit, y: 90 * unit, duration: 0.5),
+                SKAction.rotate(byAngle: side * -2.2, duration: 0.5),
+                SKAction.fadeOut(withDuration: 0.5)
+            ]),
+            SKAction.removeFromParent()
+        ]))
+    }
+
     // MARK: - Monedas y velocidad
 
     /// Monedas en un carril libre de la fila: invitan a arriesgar.
@@ -1212,13 +1381,21 @@ final class GameScene: SKScene {
         return lane
     }
 
-    private func updateCoins(_ rel: CGFloat) {
+    private func updateCoins(_ rel: CGFloat, _ dt: CGFloat) {
         let p = player.position
         let reach = player.size.height * 0.5
         var keep: [Coin] = []
         for c in coins {
             if c.taken { continue }
             c.node.position.y -= rel
+            if magnetTime > 0 {
+                let dx = p.x - c.node.position.x
+                let dy = c.node.position.y - p.y
+                if abs(dx) < laneW * 2.2 && dy > -laneW && dy < laneW * 7 {
+                    c.node.position.x += dx * min(1, dt * 7)
+                    c.node.position.y -= dy * min(1, dt * 3.2)
+                }
+            }
             let cp = c.node.position
             if abs(cp.x - p.x) < carW * 0.7 && abs(cp.y - p.y) < reach + c.node.size.height * 0.5 {
                 c.taken = true
@@ -1418,6 +1595,8 @@ struct Snapshot3D {
         let kind: VehicleKind
         let body: RGB
         let accent: RGB
+        let alpha: CGFloat
+        let rot: CGFloat
     }
 
     struct Spot {
@@ -1451,6 +1630,11 @@ struct Snapshot3D {
     var cars: [Car] = []
     var coins: [Spot] = []
     var ground: [Spot] = []
+    var pickups: [Spot] = []
+    var shield = false
+    var turbo = false
+    var magnet = false
+    var landed = false
 }
 
 extension GameScene {
@@ -1479,15 +1663,23 @@ extension GameScene {
             s.exitTop = exitTop
             s.exitNumber = exitNumber
         }
-        s.cars = vehicles.map { v in
+        s.cars = vehicles.filter { $0.node.parent != nil }.map { v in
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,
-                           kind: v.kind, body: v.body, accent: v.accent)
+                           kind: v.kind, body: v.body, accent: v.accent,
+                           alpha: v.node.alpha, rot: v.node.zRotation)
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
                             w: c.node.size.width, h: c.node.size.height, kind: 0)
         }
+        s.pickups = pickups.map { p in
+            Snapshot3D.Spot(id: ObjectIdentifier(p), x: p.node.position.x, y: p.node.position.y,
+                            w: p.node.size.width, h: p.node.size.height, kind: p.kind.rawValue)
+        }
+        s.shield = shieldOn
+        s.turbo = turboTime > 0
+        s.magnet = magnetTime > 0
         s.ground = hazards.map { h in
             let kind: Int
             switch h.kind {

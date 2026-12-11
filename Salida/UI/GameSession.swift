@@ -19,6 +19,7 @@ final class GameSession: ObservableObject {
     @Published var stageName = ""
     @Published var speedKmh = 0
     @Published var exitDistance: Int?
+    @Published var powers: [PowerStatus] = []
     @Published var banner: Banner?
     @Published var paused = false
     @Published var result: RunResult?
@@ -72,6 +73,8 @@ final class GameSession: ObservableObject {
             speedKmh = value
         case .exitDistance(let meters):
             exitDistance = meters
+        case .powers(let list):
+            powers = list
         case .banner(let text, let kind):
             showBanner(text, kind)
         case .finished(let raw):

@@ -430,6 +430,69 @@ enum TextureFactory {
         }
     }
 
+    static func powerImage(_ kind: PowerKind) -> CGImage? {
+        render(size: CGSize(width: 64, height: 64)) { ctx in
+            let c = CGPoint(x: 32, y: 32)
+            let col = kind.color
+            glowSpot(ctx, center: c, radius: 32, color: col.cg.copy(alpha: 0.55) ?? col.cg)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.35))
+            ctx.fillEllipse(in: CGRect(x: 10, y: 8, width: 46, height: 46))
+            gradientFill(ctx, CGRect(x: 8, y: 10, width: 46, height: 46), 23,
+                         [col.shade(1.35).cg, col.shade(0.75).cg], vertical: true)
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
+            ctx.setLineWidth(2.5)
+            ctx.strokeEllipse(in: CGRect(x: 9.5, y: 11.5, width: 43, height: 43))
+
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            switch kind {
+            case .magnet:
+                ctx.setLineWidth(8)
+                ctx.addArc(center: CGPoint(x: 31, y: 33), radius: 10, startAngle: .pi, endAngle: 0, clockwise: true)
+                ctx.move(to: CGPoint(x: 21, y: 33))
+                ctx.addLine(to: CGPoint(x: 21, y: 22))
+                ctx.move(to: CGPoint(x: 41, y: 33))
+                ctx.addLine(to: CGPoint(x: 41, y: 22))
+                ctx.strokePath()
+            case .shield:
+                let p = CGMutablePath()
+                p.move(to: CGPoint(x: 31, y: 48))
+                p.addLine(to: CGPoint(x: 44, y: 43))
+                p.addLine(to: CGPoint(x: 44, y: 32))
+                p.addQuadCurve(to: CGPoint(x: 31, y: 16), control: CGPoint(x: 43, y: 21))
+                p.addQuadCurve(to: CGPoint(x: 18, y: 32), control: CGPoint(x: 19, y: 21))
+                p.addLine(to: CGPoint(x: 18, y: 43))
+                p.closeSubpath()
+                ctx.addPath(p)
+                ctx.fillPath()
+            case .turbo:
+                let p = CGMutablePath()
+                p.move(to: CGPoint(x: 36, y: 50))
+                p.addLine(to: CGPoint(x: 21, y: 31))
+                p.addLine(to: CGPoint(x: 30, y: 31))
+                p.addLine(to: CGPoint(x: 26, y: 15))
+                p.addLine(to: CGPoint(x: 43, y: 35))
+                p.addLine(to: CGPoint(x: 33, y: 35))
+                p.closeSubpath()
+                ctx.addPath(p)
+                ctx.fillPath()
+            case .double:
+                ctx.setLineWidth(5)
+                ctx.move(to: CGPoint(x: 21, y: 38)); ctx.addLine(to: CGPoint(x: 31, y: 28))
+                ctx.move(to: CGPoint(x: 31, y: 38)); ctx.addLine(to: CGPoint(x: 21, y: 28))
+                ctx.strokePath()
+                ctx.setLineWidth(4.5)
+                ctx.move(to: CGPoint(x: 36, y: 40))
+                ctx.addQuadCurve(to: CGPoint(x: 45, y: 36), control: CGPoint(x: 45, y: 43))
+                ctx.addQuadCurve(to: CGPoint(x: 36, y: 25), control: CGPoint(x: 45, y: 31))
+                ctx.addLine(to: CGPoint(x: 46, y: 25))
+                ctx.strokePath()
+            }
+        }
+    }
+
     // MARK: Para SwiftUI (garaje)
 
     private static var previewCache: [String: CGImage] = [:]

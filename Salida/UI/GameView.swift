@@ -109,6 +109,10 @@ struct GameView: View {
                 .padding(.top, 6)
             }
 
+            if !session.powers.isEmpty {
+                powerRow
+            }
+
             if session.combo > 0 {
                 comboBadge
             }
@@ -131,6 +135,29 @@ struct GameView: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: session.banner)
+    }
+
+    private var powerRow: some View {
+        HStack(spacing: 8) {
+            ForEach(session.powers) { power in
+                HStack(spacing: 6) {
+                    Image(systemName: power.kind.symbol)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                    Capsule()
+                        .fill(.white.opacity(0.2))
+                        .frame(width: 34, height: 5)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(.white)
+                                .frame(width: 34 * max(0.04, power.fraction), height: 5)
+                        }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(power.kind.color.color.opacity(0.85)))
+            }
+        }
     }
 
     private var comboBadge: some View {
