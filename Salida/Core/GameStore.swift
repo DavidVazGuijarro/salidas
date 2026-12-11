@@ -119,6 +119,8 @@ struct SaveData: Codable {
     var streak: Int?
     var totalMeters: Int?
     var totalCoins: Int?
+    var ghost: [Float]?
+    var ghostDay: Int?
 }
 
 /// Progreso del jugador. Se guarda en UserDefaults, sin cuentas ni servidor.
@@ -340,6 +342,10 @@ final class GameStore: ObservableObject {
                 if score > d.dailyBest {
                     d.dailyBest = score
                     isRecord = score > 0
+                    if score > 0 && !result.ghost.isEmpty {
+                        d.ghost = result.ghost
+                        d.ghostDay = today
+                    }
                 }
             case .free:
                 if score > d.best {

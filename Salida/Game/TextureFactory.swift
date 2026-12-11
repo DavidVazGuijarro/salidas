@@ -397,6 +397,28 @@ enum TextureFactory {
         }
     }
 
+    static func oilImage() -> CGImage? {
+        render(size: CGSize(width: 64, height: 48)) { ctx in
+            ctx.setFillColor(CGColor(gray: 0.02, alpha: 0.92))
+            ctx.addPath(blobPath(center: CGPoint(x: 32, y: 24), rx: 29, ry: 20, seed: 0.9, amp: 0.13))
+            ctx.fillPath()
+            ctx.setFillColor(CGColor(gray: 0.0, alpha: 0.9))
+            ctx.addPath(blobPath(center: CGPoint(x: 30, y: 26), rx: 21, ry: 13, seed: 2.4, amp: 0.15))
+            ctx.fillPath()
+            // Irisaciones
+            let sheens: [(CGPoint, CGColor)] = [
+                (CGPoint(x: 22, y: 30), CGColor(red: 0.55, green: 0.25, blue: 0.85, alpha: 0.45)),
+                (CGPoint(x: 38, y: 22), CGColor(red: 0.15, green: 0.70, blue: 0.75, alpha: 0.45)),
+                (CGPoint(x: 30, y: 18), CGColor(red: 0.85, green: 0.55, blue: 0.20, alpha: 0.35))
+            ]
+            for (c, col) in sheens {
+                glowSpot(ctx, center: c, radius: 12, color: col)
+            }
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.22))
+            ctx.fillEllipse(in: CGRect(x: 14, y: 31, width: 12, height: 4))
+        }
+    }
+
     static func conesImage() -> CGImage? {
         render(size: CGSize(width: 64, height: 40)) { ctx in
             let spots = [CGPoint(x: 14, y: 20), CGPoint(x: 32, y: 20), CGPoint(x: 50, y: 20)]

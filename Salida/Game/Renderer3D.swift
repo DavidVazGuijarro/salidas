@@ -69,7 +69,11 @@ final class Renderer3D: ObservableObject {
     private var baseFogEnd: CGFloat = 72
     private let headSpot = SCNLight()
     private var weatherNow: Weather = .clear
-    private var reduceFx: Bool { UserDefaults.standard.bool(forKey: "salida.reduceFx") }
+    private var reduceFx: Bool {
+        UserDefaults.standard.bool(forKey: "salida.reduceFx") || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+    private let skyRoot = SCNNode()
+    private var ghostNode: SCNNode?
     private var landKick: CGFloat = 0
     private var wasAirborne = false
 
@@ -141,6 +145,7 @@ final class Renderer3D: ObservableObject {
         root.addChildNode(treesRoot)
         root.addChildNode(entities)
         root.addChildNode(fxRoot)
+        root.addChildNode(skyRoot)
         scene.fogColor = SKColor(white: 0.8, alpha: 1)
 
         // Líneas de velocidad: rayitas que vuelan hacia la cámara
@@ -328,7 +333,61 @@ final class Renderer3D: ObservableObject {
         }
 
         buildTrees(style: s.style, seed: seed)
+        buildSky(style: s.style, seed: seed)
         applyWeather(s)
+    }
+
+    /// Horizonte (colinas o edificios) y nubes que se desplazan despacio.
+    private func buildSky(style: StageStyle, seed: UInt64) {
+        skyRoot.childNodes.forEach { $0.removeFromParentNode() }
+        var g = SplitMix64(seed: seed &+ 5)
+        func r() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
+
+        if style.name == "Ciudad" {
+            let wall = mat(RGB(0.36, 0.40, 0.48).sk, shiny: 0.2)
+            for i in 0..<16 {
+                let side: CGFloat = i % 2 == 0 ? -1 : 1
+                let bw = 4 + r() * 5
+                let bh = 8 + r() * 22
+                let bd = 4 + r() * 5
+                let b = SCNNode(geometry: SCNBox(width: bw, height: bh, length: bd, chamferRadius: 0))
+                b.geometry?.materials = [wall]
+                b.position = v3(side * (16 + r() * 34), bh / 2, -22 - r() * 34)
+                skyRoot.addChildNode(b)
+            }
+        } else {
+            let hillMat = mat(style.deco.shade(0.7).sk, shiny: 0.1)
+            for i in 0..<10 {
+                let side: CGFloat = i % 2 == 0 ? -1 : 1
+                let hill = SCNNode(geometry: SCNSphere(radius: 1))
+                hill.geometry?.materials = [hillMat]
+                hill.scale = v3(10 + r() * 10, 4 + r() * 6, 8)
+                hill.position = v3(side * (24 + r() * 44), -1, -46 - r() * 8)
+                skyRoot.addChildNode(hill)
+            }
+        }
+
+        let cloudMat = SCNMaterial()
+        cloudMat.lightingModel = .constant
+        cloudMat.diffuse.contents = SKColor(white: 1, alpha: 1)
+        cloudMat.transparency = 0.85
+        for _ in 0..<8 {
+            let cloud = SCNNode()
+            for j in 0..<3 {
+                let puff = SCNNode(geometry: SCNSphere(radius: 3 + r() * 2))
+                puff.geometry?.materials = [cloudMat]
+                puff.position = v3(CGFloat(j) * 3.2 - 3, r() * 1.2, 0)
+                puff.scale = v3(1.4, 0.55, 1)
+                cloud.addChildNode(puff)
+            }
+            cloud.position = v3(-70 + r() * 140, 28 + r() * 12, -42 - r() * 24)
+            let drift = 50 + Double(r()) * 30
+            cloud.runAction(.repeatForever(.sequence([
+                .moveBy(x: 24, y: 0, z: 0, duration: drift),
+                .moveBy(x: -24, y: 0, z: 0, duration: drift)
+            ])))
+            skyRoot.addChildNode(cloud)
+        }
     }
 
     private func buildTrees(style: StageStyle, seed: UInt64) {
@@ -383,6 +442,7 @@ final class Renderer3D: ObservableObject {
         ambientNode.light?.intensity = baseAmbient * (0.22 + 0.78 * day)
         sunNode.light?.intensity = baseSun * day
         headlight.light = day < 0.4 ? headSpot : nil
+        skyRoot.opacity = day
     }
 
     private func applyWeather(_ s: Snapshot3D) {
@@ -432,6 +492,7 @@ final class Renderer3D: ObservableObject {
         baseFogStart = fogStart
         baseFogEnd = fogEnd
         weatherNow = s.weather
+        skyRoot.opacity = s.weather == .night ? 0 : 1
         scene.background.contents = sky.sk
         scene.fogColor = sky.sk
         scene.fogStartDistance = fogStart
@@ -610,9 +671,18 @@ final class Renderer3D: ObservableObject {
             }
         default:
             let plane = SCNPlane(width: w, height: l)
-            let key = kind == 0 ? "pothole" : "crack"
+            let key: String
+            switch kind {
+            case 0: key = "pothole"
+            case 1: key = "crack"
+            default: key = "oil"
+            }
             plane.materials = [flatMaterial(image: cached(key) {
-                kind == 0 ? TextureFactory.potholeImage() : TextureFactory.crackImage()
+                switch kind {
+                case 0: return TextureFactory.potholeImage()
+                case 1: return TextureFactory.crackImage()
+                default: return TextureFactory.oilImage()
+                }
             })]
             let node = SCNNode(geometry: plane)
             node.eulerAngles = v3(-.pi / 2, 0, 0)
@@ -648,6 +718,17 @@ final class Renderer3D: ObservableObject {
         headlight.position = v3(0, 1.6, -l / 2)
         node.addChildNode(headlight)
         buildPlayerFx(node, w: w, l: l)
+
+        ghostNode?.removeFromParentNode()
+        ghostNode = nil
+        if !game.ghostTrack.isEmpty {
+            let ghost = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent)
+            ghost.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
+            ghost.opacity = 0.32
+            ghost.isHidden = true
+            entities.addChildNode(ghost)
+            ghostNode = ghost
+        }
         entities.addChildNode(node)
         playerNode = node
 
@@ -761,6 +842,14 @@ final class Renderer3D: ObservableObject {
             t.node.position.z = SF(sPos - (treePeriod - 12))
         }
 
+        if let ghost = ghostNode {
+            if let gx = s.ghostX {
+                ghost.isHidden = false
+                ghost.position = v3(wx(gx), 0, 0)
+            } else {
+                ghost.isHidden = true
+            }
+        }
         syncPlayer(s, wx: wx(s.playerX), jumpHeight: (s.big ? 4.4 : 4.0) * s.jump)
         syncCars(s, k: k, wx: wx, wz: wz)
         syncCoins(s, wx: wx, wz: wz)

@@ -28,6 +28,8 @@ struct Game3DView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(controls(width: geo.size.width))
+                    .accessibilityLabel("Zona de juego")
+                    .accessibilityHint("Desliza a los lados para cambiar de carril y hacia arriba para saltar")
             }
             .onChange(of: session.paused) { _, paused in
                 renderer.setPaused(paused)

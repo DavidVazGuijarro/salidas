@@ -211,6 +211,7 @@ struct GameView: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(session.paused ? "Reanudar" : "Pausa")
             }
             Spacer()
         }
@@ -313,6 +314,19 @@ private struct ResultOverlay: View {
                     }
                 }
 
+                ShareLink(item: shareText) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.and.arrow.up")
+                        Text("Compartir resultado")
+                    }
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Capsule().fill(Theme.panelLight.color))
+                }
+                .buttonStyle(.plain)
+
                 PillButton(title: "Otra vez", icon: "arrow.counterclockwise") { onRetry() }
                 PillButton(title: "Menú", icon: "house.fill", style: .secondary) { onExit() }
             }
@@ -323,6 +337,12 @@ private struct ResultOverlay: View {
             .padding(24)
         }
         .transition(.opacity)
+    }
+
+    private var shareText: String {
+        let mode = result.mode == .daily ? "la ruta diaria" : "una partida libre"
+        return "Salida: \(result.score) puntos en \(mode), \(result.exits) salidas, "
+            + "\(result.nearMisses) cuasi-choques y \(result.meters) m. ¿Me superas?"
     }
 
     private func row(_ icon: String, _ title: String, _ value: String) -> some View {

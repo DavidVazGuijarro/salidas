@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp, cones
+    case pothole, crack, ramp, cones, oil
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -139,6 +139,13 @@ final class GameScene: SKScene {
     private var doubleTime = 0.0
     private var shieldOn = false
     private var turboBoost: CGFloat = 0
+    private var slipTime = 0.0
+    private var slowmo = 0.0
+    private var lastSlowmo = -10.0
+    var ghostTrack: [Float] = []
+    private var ghostRec: [Float] = []
+    private var ghostAcc = 0.0
+    private var ghostNode: SKSpriteNode?
     private var lastPowers: [PowerStatus] = []
     var magnetBonus = 0.0
     var turboBonus = 0.0
@@ -430,6 +437,17 @@ final class GameScene: SKScene {
         world.addChild(sh)
         shadow = sh
 
+        ghostNode?.removeFromParent()
+        ghostNode = nil
+        if !ghostTrack.isEmpty {
+            let g = SKSpriteNode(texture: tex, size: sz)
+            g.alpha = 0.32
+            g.zPosition = 9.5
+            g.isHidden = true
+            world.addChild(g)
+            ghostNode = g
+        }
+
         exhaust?.removeFromParent()
         let ex = SKEmitterNode()
         ex.particleTexture = texture("glow") { TextureFactory.glowImage() }
@@ -561,7 +579,12 @@ final class GameScene: SKScene {
         lastTime = currentTime
         dt = min(max(dt, 0), 1.0 / 20.0)
         guard isSetUp, running, !isPaused, dt > 0 else { return }
-        step(dt)
+        var sim = dt
+        if slowmo > 0 {
+            slowmo = max(0, slowmo - dt)
+            sim = dt * 0.45
+        }
+        step(sim)
         onFrame?()
     }
 
@@ -604,6 +627,7 @@ final class GameScene: SKScene {
         scrollWorld()
 
         movePlayer(cdt)
+        recordGhost(dt)
         updateAir(dt)
         updateStreaks(cdt)
 
@@ -627,14 +651,47 @@ final class GameScene: SKScene {
     private func movePlayer(_ dt: CGFloat) {
         let tx = laneX(targetLane)
         let dx = tx - player.position.x
-        player.position.x += dx * min(1, dt * CGFloat(14 * car.handling))
+        let slip: CGFloat = slipTime > 0 ? 0.3 : 1
+        player.position.x += dx * min(1, dt * CGFloat(14 * car.handling) * slip)
         player.zRotation = max(-0.28, min(0.28, -dx / laneW * 0.3))
+            + (slipTime > 0 ? CGFloat(sin(elapsed * 17)) * 0.2 : 0)
         let l = Int(((player.position.x - roadLeft) / laneW).rounded(.down))
         currentLane = max(0, min(4, l))
         beamNode?.position = CGPoint(x: player.position.x, y: playerY + laneW * 2.4)
         exhaust?.position = CGPoint(x: player.position.x, y: player.position.y - player.size.height * 0.5)
         exhaust?.particleSpeed = roadSpeed * 0.85
         exhaust?.particleBirthRate = airborne ? 0 : min(70, roadSpeed / unit / 9)
+    }
+
+    /// Graba la posición lateral cada 0,1 s y mueve el fantasma de la mejor ruta del día.
+    private func recordGhost(_ dt: Double) {
+        ghostAcc += dt
+        if ghostAcc >= 0.1 {
+            ghostAcc -= 0.1
+            if ghostRec.count < 3000 {
+                let lane = Float((player.position.x - roadLeft) / laneW)
+                ghostRec.append((lane * 100).rounded() / 100)
+            }
+        }
+        if let g = ghostNode {
+            if let x = ghostX() {
+                g.isHidden = false
+                g.position = CGPoint(x: x, y: playerY)
+            } else {
+                g.isHidden = true
+            }
+        }
+    }
+
+    fileprivate func ghostX() -> CGFloat? {
+        guard !ghostTrack.isEmpty else { return nil }
+        let f = elapsed / 0.1
+        let i = Int(f)
+        guard i >= 0, i < ghostTrack.count else { return nil }
+        let a = CGFloat(ghostTrack[i])
+        let b = CGFloat(ghostTrack[min(ghostTrack.count - 1, i + 1)])
+        let t = CGFloat(f - Double(i))
+        return roadLeft + laneW * (a + (b - a) * t)
     }
 
     private func comboLogic(_ dt: Double) {
@@ -1045,6 +1102,10 @@ final class GameScene: SKScene {
         var isCloseCall = true
         if gap < carW * 0.3 {
             name = "¡Rozando!"
+            if elapsed - lastSlowmo > 4 {
+                slowmo = 0.35
+                lastSlowmo = elapsed
+            }
             base = 70
             color = SKColor(red: 1, green: 0.78, blue: 0.2, alpha: 1)
             fontSize = 26
@@ -1145,6 +1206,7 @@ final class GameScene: SKScene {
         result.meters = Int(distance / unit / 2)
         result.coins = coinsEarned + Int(score) / 100
         result.mode = mode
+        if mode == .daily { result.ghost = ghostRec }
         emit(.finished(result))
     }
 
@@ -1246,12 +1308,14 @@ final class GameScene: SKScene {
         if roll >= 0.80 && sinceRamp > 10 {
             kind = .ramp
             sinceRamp = 0
-        } else if roll < 0.52 {
+        } else if roll < 0.44 {
             kind = .pothole
-        } else if roll < 0.70 {
+        } else if roll < 0.60 {
             kind = .crack
-        } else {
+        } else if roll < 0.74 {
             kind = .cones
+        } else {
+            kind = .oil
         }
         let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
 
@@ -1270,6 +1334,9 @@ final class GameScene: SKScene {
         case .cones:
             sz = CGSize(width: laneW * 0.86, height: laneW * 0.54)
             tex = texture("cones") { TextureFactory.conesImage() }
+        case .oil:
+            sz = CGSize(width: laneW * 0.92, height: laneW * 0.68)
+            tex = texture("oil") { TextureFactory.oilImage() }
         }
         let node = SKSpriteNode(texture: tex, size: sz)
         node.position = CGPoint(x: laneX(lane), y: size.height + 20 * unit + gap * 0.5 + sz.height / 2)
@@ -1326,6 +1393,12 @@ final class GameScene: SKScene {
             haptic(heavy: false)
             engine?.play(.thud)
             floatText("Grieta", at: at, color: SKColor(red: 1, green: 0.7, blue: 0.5, alpha: 1), fontSize: 18)
+        case .oil:
+            slipTime = 1.4
+            shake(0.3)
+            haptic(heavy: false)
+            engine?.play(.thud)
+            floatText("¡Aceite!", at: at, color: SKColor(red: 0.7, green: 0.55, blue: 0.95, alpha: 1), fontSize: 20)
         case .cones:
             launch = min(launch, 0.62)
             combo = 0
@@ -1392,6 +1465,9 @@ final class GameScene: SKScene {
             lives = min(maxLives, lives + 1)
             emit(.lives(lives))
         }
+        if magnetTime > 0 && turboTime > 0 {
+            emit(.banner("¡Combo de potenciadores! Monedas x2", .good))
+        }
         engine?.play(.exit)
         haptic(heavy: false)
         flash(color: kind.color.sk, alpha: 0.25)
@@ -1401,6 +1477,7 @@ final class GameScene: SKScene {
 
     private func tickPowers(_ dt: Double) {
         let hadTurbo = turboTime > 0
+        slipTime = max(0, slipTime - dt)
         magnetTime = max(0, magnetTime - dt)
         turboTime = max(0, turboTime - dt)
         doubleTime = max(0, doubleTime - dt)
@@ -1493,7 +1570,7 @@ final class GameScene: SKScene {
                 c.taken = true
                 c.node.removeAllActions()
                 coinsEarned += 1
-                score += 25
+                score += (magnetTime > 0 && turboTime > 0) ? 50 : 25
                 engine?.play(.coin)
                 c.node.run(SKAction.sequence([
                     SKAction.group([
@@ -1724,6 +1801,7 @@ struct Snapshot3D {
     var coins: [Spot] = []
     var ground: [Spot] = []
     var pickups: [Spot] = []
+    var ghostX: CGFloat?
     var shield = false
     var turbo = false
     var magnet = false
@@ -1770,6 +1848,7 @@ extension GameScene {
             Snapshot3D.Spot(id: ObjectIdentifier(p), x: p.node.position.x, y: p.node.position.y,
                             w: p.node.size.width, h: p.node.size.height, kind: p.kind.rawValue)
         }
+        s.ghostX = ghostX()
         s.shield = shieldOn
         s.turbo = turboTime > 0
         s.magnet = magnetTime > 0
@@ -1780,6 +1859,7 @@ extension GameScene {
             case .crack: kind = 1
             case .ramp: kind = 2
             case .cones: kind = 3
+            case .oil: kind = 4
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)

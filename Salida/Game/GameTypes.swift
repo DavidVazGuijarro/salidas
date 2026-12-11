@@ -16,6 +16,8 @@ struct RunResult: Equatable {
     var mode: GameMode = .free
     var newBest = false
     var achievementsDone: [String] = []
+    /// Trayectoria de la partida (posición lateral cada 0,1 s) para el fantasma.
+    var ghost: [Float] = []
     /// Monedas de bonificación por misiones completadas en esta partida.
     var missionBonus = 0
     var missionsDone: [String] = []

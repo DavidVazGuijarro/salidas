@@ -39,6 +39,9 @@ final class GameSession: ObservableObject {
         scene.magnetBonus = Double(store.level(.magnet)) * 2
         scene.turboBonus = Double(store.level(.turbo))
         scene.bonusLives = store.level(.hearts)
+        if mode == .daily, store.data.ghostDay == DailyRoute.dayKey() {
+            scene.ghostTrack = store.data.ghost ?? []
+        }
 
         self.scene = scene
         self.mode = mode

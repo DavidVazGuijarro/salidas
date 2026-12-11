@@ -44,7 +44,10 @@ struct MenuView: View {
                             title: "Cofre diario",
                             subtitle: store.streak > 0 ? "Racha de \(store.streak) días" : "Empieza tu racha",
                             icon: "gift.fill"
-                        ) { chestReward = store.claimChest() }
+                        ) {
+                            chestReward = store.claimChest()
+                            Reminders.offerDailyReminder()
+                        }
                     }
 
                     MenuButton(
