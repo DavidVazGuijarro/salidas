@@ -74,6 +74,9 @@ struct SaveData: Codable {
     // Opcionales: las partidas guardadas antes de las misiones siguen cargando.
     var missionDay: Int?
     var missions: [Mission]?
+    var paintsOwned: [String]?
+    var paint: String?
+    var upgrades: [String: Int]?
 }
 
 /// Progreso del jugador. Se guarda en UserDefaults, sin cuentas ni servidor.
@@ -126,7 +129,18 @@ final class GameStore: ObservableObject {
         data.dailyKey == DailyRoute.dayKey() ? data.dailyBest : 0
     }
 
-    var selectedCar: CarSpec { CarCatalog.spec(data.selected) }
+    /// Coche equipado, ya con la pintura elegida.
+    var selectedCar: CarSpec {
+        var car = CarCatalog.spec(data.selected)
+        if let color = PaintCatalog.paint(data.paint).body { car.body = color }
+        return car
+    }
+
+    func level(_ kind: UpgradeKind) -> Int { data.upgrades?[kind.rawValue] ?? 0 }
+
+    func ownsPaint(_ paint: Paint) -> Bool {
+        paint.price == 0 || (data.paintsOwned ?? []).contains(paint.id)
+    }
 
     func owns(_ car: CarSpec) -> Bool { data.owned.contains(car.id) }
 
@@ -144,6 +158,39 @@ final class GameStore: ObservableObject {
             $0.coins -= car.price
             $0.owned.append(car.id)
             $0.selected = car.id
+        }
+        return true
+    }
+
+    func selectPaint(_ paint: Paint) {
+        guard ownsPaint(paint) else { return }
+        update { $0.paint = paint.id }
+    }
+
+    @discardableResult
+    func buyPaint(_ paint: Paint) -> Bool {
+        guard !ownsPaint(paint), data.coins >= paint.price else { return false }
+        update {
+            $0.coins -= paint.price
+            var list = $0.paintsOwned ?? []
+            list.append(paint.id)
+            $0.paintsOwned = list
+            $0.paint = paint.id
+        }
+        return true
+    }
+
+    @discardableResult
+    func buyUpgrade(_ kind: UpgradeKind) -> Bool {
+        let current = level(kind)
+        guard current < kind.maxLevel else { return false }
+        let cost = kind.price(at: current)
+        guard data.coins >= cost else { return false }
+        update {
+            $0.coins -= cost
+            var map = $0.upgrades ?? [:]
+            map[kind.rawValue] = current + 1
+            $0.upgrades = map
         }
         return true
     }

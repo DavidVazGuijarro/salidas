@@ -12,6 +12,8 @@ struct GarageView: View {
                     ForEach(CarCatalog.all) { car in
                         CarCard(car: car)
                     }
+                    PaintSection()
+                    UpgradeSection()
                 }
                 .padding(16)
                 .frame(maxWidth: 560)
@@ -52,6 +54,8 @@ private struct CarCard: View {
 
     private var owned: Bool { store.owns(car) }
     private var selected: Bool { store.data.selected == car.id }
+    /// El coche equipado se muestra con su pintura.
+    private var shown: CarSpec { selected ? store.selectedCar : car }
 
     var body: some View {
         HStack(spacing: 16) {
@@ -89,7 +93,7 @@ private struct CarCard: View {
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Theme.asphalt.color)
-            if let image = TextureFactory.preview(for: car) {
+            if let image = TextureFactory.preview(for: shown) {
                 Image(decorative: image, scale: 3)
                     .resizable()
                     .scaledToFit()
@@ -112,6 +116,142 @@ private struct CarCard: View {
                 style: .primary,
                 enabled: store.data.coins >= car.price
             ) { store.buy(car) }
+        }
+    }
+}
+
+
+private struct PaintSection: View {
+    @EnvironmentObject private var store: GameStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pinturas")
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+            Text("Valen para cualquier coche.")
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.65))
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 12)], spacing: 12) {
+                ForEach(PaintCatalog.all) { paint in
+                    swatch(paint)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel.color))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func swatch(_ paint: Paint) -> some View {
+        let owned = store.ownsPaint(paint)
+        let selected = (store.data.paint ?? "original") == paint.id
+        let affordable = store.data.coins >= paint.price
+        return Button {
+            if owned {
+                store.selectPaint(paint)
+            } else {
+                store.buyPaint(paint)
+            }
+        } label: {
+            VStack(spacing: 6) {
+                ZStack {
+                    Circle()
+                        .fill(paint.body?.color ?? Color.gray.opacity(0.35))
+                        .frame(width: 40, height: 40)
+                        .overlay(Circle().strokeBorder(selected ? Color.white : Color.white.opacity(0.2),
+                                                       lineWidth: selected ? 3 : 1))
+                    if paint.body == nil {
+                        Image(systemName: "paintpalette.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                    if !owned {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.6), radius: 2)
+                    }
+                }
+                Text(owned ? paint.name : "\(paint.price)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(owned || affordable ? 0.9 : 0.4))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .opacity(owned || affordable ? 1 : 0.6)
+    }
+}
+
+private struct UpgradeSection: View {
+    @EnvironmentObject private var store: GameStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Mejoras")
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+
+            ForEach(UpgradeKind.allCases) { kind in
+                row(kind)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel.color))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func row(_ kind: UpgradeKind) -> some View {
+        let level = store.level(kind)
+        let maxed = level >= kind.maxLevel
+        let price = kind.price(at: level)
+        return HStack(spacing: 12) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.amber.color)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.name)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                Text(kind.detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.65))
+                HStack(spacing: 4) {
+                    ForEach(0..<kind.maxLevel, id: \.self) { index in
+                        Capsule()
+                            .fill(index < level ? Theme.amber.color : Color.white.opacity(0.15))
+                            .frame(width: 22, height: 5)
+                    }
+                }
+            }
+            Spacer()
+            if maxed {
+                Text("Máximo")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.6))
+            } else {
+                Button {
+                    store.buyUpgrade(kind)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eurosign.circle.fill")
+                        Text("\(price)")
+                    }
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.bg.color)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Theme.amber.color))
+                }
+                .buttonStyle(.plain)
+                .opacity(store.data.coins >= price ? 1 : 0.4)
+            }
         }
     }
 }

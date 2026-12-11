@@ -36,12 +36,15 @@ final class GameSession: ObservableObject {
         scene.car = car
         scene.soundOn = store.data.sound
         scene.hapticsOn = store.data.haptics
+        scene.magnetBonus = Double(store.level(.magnet)) * 2
+        scene.turboBonus = Double(store.level(.turbo))
+        scene.bonusLives = store.level(.hearts)
 
         self.scene = scene
         self.mode = mode
         self.store = store
-        self.lives = car.lives
-        self.maxLives = car.lives
+        self.lives = car.lives + store.level(.hearts)
+        self.maxLives = car.lives + store.level(.hearts)
 
         scene.onEvent = { [weak self] event in
             self?.handle(event)

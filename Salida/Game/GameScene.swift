@@ -140,8 +140,12 @@ final class GameScene: SKScene {
     private var shieldOn = false
     private var turboBoost: CGFloat = 0
     private var lastPowers: [PowerStatus] = []
-    private let magnetDuration = 9.0
-    private let turboDuration = 5.0
+    var magnetBonus = 0.0
+    var turboBonus = 0.0
+    var bonusLives = 0
+    private var magnetDuration: Double { 9 + magnetBonus }
+    private var turboDuration: Double { 5 + turboBonus }
+    private var maxLives: Int { car.lives + bonusLives }
     private let doubleDuration = 10.0
     private var shadow: SKShapeNode!
     private var airborne = false
@@ -206,7 +210,7 @@ final class GameScene: SKScene {
         world.addChild(streakNode)
         streakNode.zPosition = 4
 
-        lives = car.lives
+        lives = maxLives
         baseSeed = mode == .daily ? DailyRoute.seed() : UInt64.random(in: 1...UInt64.max)
 
         beginStage(0)
@@ -533,7 +537,7 @@ final class GameScene: SKScene {
         }
         pickups.removeAll()
         targetLane = 1
-        if lives < car.lives {
+        if lives < maxLives {
             lives += 1
             emit(.lives(lives))
             emit(.banner("Tramo superado: +1 vida", .good))
@@ -747,7 +751,7 @@ final class GameScene: SKScene {
         let pLane = Double.random(in: 0..<1, using: &rng)
         let pKind = Double.random(in: 0..<1, using: &rng)
         let pRepair = Double.random(in: 0..<1, using: &rng)
-        let lost = max(0, car.lives - lives)
+        let lost = max(0, maxLives - lives)
         if rowsSincePower >= (lost > 0 ? 4 : 7) && pRoll < (lost > 0 ? 0.32 : 0.22) {
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
             let wantsRepair = lost > 0 && pRepair < (lost >= 2 ? 0.7 : 0.45)
@@ -967,14 +971,20 @@ final class GameScene: SKScene {
             if abs(vp.y - p.y) < (vs.height + ps.height) / 2 {
                 let gap = abs(vp.x - p.x) - (vs.width + ps.width) / 2
                 v.minGap = min(v.minGap, gap)
-                if !v.hit && !flyingHigh && (invulnerable <= 0 || turboTime > 0) {
+                // En un salto normal se pasa por encima de los coches, no de furgonetas,
+                // camiones ni ambulancias.
+                let clearsCar = airborne && !airBig && v.kind == .car && jumpFactor > 0.42
+                if !v.hit && !v.jumped && !flyingHigh && (invulnerable <= 0 || turboTime > 0) {
                     let vRect = CGRect(x: vp.x - vs.width * 0.44, y: vp.y - vs.height * 0.46,
                                        width: vs.width * 0.88, height: vs.height * 0.92)
                     if pRect.intersects(vRect) {
-                        v.hit = true
-                        if turboTime > 0 {
+                        if clearsCar {
+                            v.jumped = true
+                        } else if turboTime > 0 {
+                            v.hit = true
                             smash(v)
                         } else {
+                            v.hit = true
                             hurt()
                             if dying { return }
                         }
@@ -1000,6 +1010,16 @@ final class GameScene: SKScene {
     /// pasar a dos carriles de distancia suma ("Esquive") y mantiene el combo.
     private func handlePass(_ v: Vehicle) {
         score += 20
+        if v.jumped {
+            score += 60
+            combo += 1
+            comboTimer = 4
+            emit(.combo(combo, 1))
+            floatText("¡Salto! +60", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                      color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 22)
+            engine?.play(.coin)
+            return
+        }
         if airborne && airBig && v.minGap < 0 { flightCars += 1 }
         guard !v.hit, v.minGap > -carW * 0.2 else { return }
 
@@ -1117,6 +1137,10 @@ final class GameScene: SKScene {
     // MARK: - Saltos y obstáculos de suelo
 
     /// Volando alto (en una rampa) se pasa por encima de los coches.
+    private var jumpFactor: Double {
+        airborne ? sin(Double.pi * min(1, airElapsed / airDuration)) : 0
+    }
+
     private var flyingHigh: Bool {
         guard airborne, airBig else { return false }
         return sin(Double.pi * min(1, airElapsed / airDuration)) > 0.35
@@ -1131,7 +1155,10 @@ final class GameScene: SKScene {
         airborne = true
         airBig = big
         airElapsed = 0
-        airDuration = big ? 1.25 : 0.62
+        // El salto normal dura lo justo para pasar por encima de un coche
+        // (más largo con poca velocidad, más corto cuando el tráfico va rápido).
+        let rel = max(1, roadSpeed * closing)
+        airDuration = big ? 1.25 : min(1.4, max(0.7, Double(laneW * 2.3 / rel) / 0.72))
         flightCars = 0
         engine?.play(.nearMiss)
         haptic(heavy: big)
@@ -1147,7 +1174,7 @@ final class GameScene: SKScene {
         airElapsed += dt
         let t = min(1, airElapsed / airDuration)
         let h = CGFloat(sin(Double.pi * t))
-        player.setScale(1 + h * (airBig ? 0.38 : 0.2))
+        player.setScale(1 + h * (airBig ? 0.38 : 0.3))
         shadow.alpha = min(1, h * 2)
         shadow.position = CGPoint(x: player.position.x + 10 * unit * h, y: playerY - 10 * unit * h)
         if t >= 1 { land() }
@@ -1348,7 +1375,7 @@ final class GameScene: SKScene {
         case .turbo: turboTime = turboDuration
         case .double: doubleTime = doubleDuration
         case .repair:
-            lives = min(car.lives, lives + 1)
+            lives = min(maxLives, lives + 1)
             emit(.lives(lives))
         }
         engine?.play(.exit)

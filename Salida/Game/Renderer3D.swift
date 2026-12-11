@@ -722,13 +722,13 @@ final class Renderer3D: ObservableObject {
             t.node.position.z = SF(sPos - (treePeriod - 12))
         }
 
-        syncPlayer(s, wx: wx(s.playerX), jumpHeight: (s.big ? 4.4 : 2.0) * s.jump)
+        syncPlayer(s, wx: wx(s.playerX), jumpHeight: (s.big ? 4.4 : 4.0) * s.jump)
         syncCars(s, k: k, wx: wx, wz: wz)
         syncCoins(s, wx: wx, wz: wz)
         syncGround(s, k: k, wx: wx, wz: wz)
         syncPickups(s, wx: wx, wz: wz)
         syncExit(s, k: k, wz: wz)
-        syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 2.0) * s.jump, game: game)
+        syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 4.0) * s.jump, game: game)
     }
 
     private func syncPlayer(_ s: Snapshot3D, wx: CGFloat, jumpHeight: CGFloat) {

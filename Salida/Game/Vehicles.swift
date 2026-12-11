@@ -19,7 +19,7 @@ struct CarSpec: Identifiable, Hashable {
     let name: String
     let detail: String
     let kind: VehicleKind
-    let body: RGB
+    var body: RGB
     let accent: RGB
     let price: Int
     /// Multiplica la velocidad de cambio de carril.
@@ -68,4 +68,68 @@ enum CarCatalog {
         (RGB(0.90, 0.58, 0.16), RGB(0.20, 0.20, 0.24)),
         (RGB(0.55, 0.55, 0.60), RGB(0.15, 0.15, 0.18))
     ]
+}
+
+
+/// Pinturas: se compran una vez y valen para cualquier coche.
+struct Paint: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let body: RGB?
+    let price: Int
+}
+
+enum PaintCatalog {
+    static let all: [Paint] = [
+        Paint(id: "original", name: "Original", body: nil, price: 0),
+        Paint(id: "rojo", name: "Rojo pasión", body: RGB(0.86, 0.12, 0.15), price: 120),
+        Paint(id: "azul", name: "Azul cobalto", body: RGB(0.14, 0.36, 0.88), price: 120),
+        Paint(id: "negro", name: "Negro mate", body: RGB(0.09, 0.09, 0.11), price: 150),
+        Paint(id: "perla", name: "Blanco perla", body: RGB(0.95, 0.95, 0.97), price: 150),
+        Paint(id: "lima", name: "Verde lima", body: RGB(0.46, 0.80, 0.14), price: 120),
+        Paint(id: "violeta", name: "Violeta", body: RGB(0.55, 0.26, 0.86), price: 180),
+        Paint(id: "naranja", name: "Naranja", body: RGB(1.0, 0.50, 0.08), price: 120),
+        Paint(id: "rosa", name: "Rosa", body: RGB(0.96, 0.42, 0.66), price: 180)
+    ]
+
+    static func paint(_ id: String?) -> Paint {
+        all.first { $0.id == id } ?? all[0]
+    }
+}
+
+/// Mejoras permanentes.
+enum UpgradeKind: String, CaseIterable, Identifiable {
+    case magnet, turbo, hearts
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .magnet: return "Imán potente"
+        case .turbo: return "Turbo largo"
+        case .hearts: return "Carrocería reforzada"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .magnet: return "+2 s de imán por nivel"
+        case .turbo: return "+1 s de turbo por nivel"
+        case .hearts: return "+1 vida por nivel"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .magnet: return "magnet"
+        case .turbo: return "bolt.fill"
+        case .hearts: return "heart.fill"
+        }
+    }
+
+    var maxLevel: Int { self == .hearts ? 2 : 3 }
+
+    func price(at level: Int) -> Int {
+        (self == .hearts ? 600 : 250) * (level + 1)
+    }
 }

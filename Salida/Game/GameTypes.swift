@@ -67,6 +67,8 @@ final class Vehicle {
     var accent = RGB(0.1, 0.1, 0.1)
     /// Ambulancia: lleva luces de emergencia parpadeando.
     var emergency = false
+    /// Se ha saltado por encima de este coche.
+    var jumped = false
 
     init(node: SKSpriteNode, kind: VehicleKind, laneIndex: Int) {
         self.node = node

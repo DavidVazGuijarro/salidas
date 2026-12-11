@@ -526,11 +526,12 @@ enum TextureFactory {
     private static var previewCache: [String: CGImage] = [:]
 
     static func preview(for car: CarSpec) -> CGImage? {
-        if let cached = previewCache[car.id] { return cached }
+        let key = "\(car.id)-\(car.body.r)-\(car.body.g)-\(car.body.b)"
+        if let cached = previewCache[key] { return cached }
         let w: CGFloat = 70
         let size = CGSize(width: w, height: w * car.kind.length)
         let image = vehicleImage(size: size, body: car.body, accent: car.accent, kind: car.kind)
-        if let image { previewCache[car.id] = image }
+        if let image { previewCache[key] = image }
         return image
     }
 }
