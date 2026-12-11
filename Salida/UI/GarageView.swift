@@ -70,9 +70,9 @@ private struct CarCard: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 VStack(spacing: 5) {
-                    StatBar(label: "Agilidad", value: car.handling / 1.5)
-                    StatBar(label: "Resistencia", value: Double(car.lives) / 4)
-                    StatBar(label: "Combos", value: car.comboBonus / 1.3)
+                    StatBar(label: "Agilidad", value: min(1, car.handling / 1.6))
+                    StatBar(label: "Resistencia", value: min(1, Double(car.lives) / 5))
+                    StatBar(label: "Combos", value: min(1, car.comboBonus / 1.4))
                 }
 
                 action

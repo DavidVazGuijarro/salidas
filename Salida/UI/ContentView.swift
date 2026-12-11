@@ -7,6 +7,7 @@ struct ContentView: View {
     enum Screen: Equatable {
         case menu
         case garage
+        case achievements
         case play(GameMode, UUID)
     }
 
@@ -18,11 +19,15 @@ struct ContentView: View {
             case .menu:
                 MenuView(
                     onPlay: { mode in screen = .play(mode, UUID()) },
-                    onGarage: { screen = .garage }
+                    onGarage: { screen = .garage },
+                    onAchievements: { screen = .achievements }
                 )
                 .transition(.opacity)
             case .garage:
                 GarageView(onBack: { screen = .menu })
+                    .transition(.opacity)
+            case .achievements:
+                AchievementsView(onBack: { screen = .menu })
                     .transition(.opacity)
             case .play(let mode, let id):
                 GameView(

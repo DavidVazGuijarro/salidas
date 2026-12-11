@@ -51,7 +51,15 @@ enum CarCatalog {
         CarSpec(id: "deportivo", name: "Deportivo",
                 detail: "Muy ágil, pero aguanta un golpe menos.",
                 kind: .car, body: RGB(0.86, 0.12, 0.18), accent: RGB(0.96, 0.96, 0.98),
-                price: 2800, handling: 1.45, lives: 2, comboBonus: 1.15)
+                price: 2800, handling: 1.45, lives: 2, comboBonus: 1.15),
+        CarSpec(id: "blindado", name: "Blindado",
+                detail: "Cinco vidas, pero gira despacio. Para aguantar mucho.",
+                kind: .van, body: RGB(0.28, 0.33, 0.28), accent: RGB(0.92, 0.80, 0.20),
+                price: 3800, handling: 0.8, lives: 5, comboBonus: 0.9),
+        CarSpec(id: "relampago", name: "Relámpago",
+                detail: "El más ágil y el que más puntúa los combos.",
+                kind: .car, body: RGB(0.55, 0.22, 0.95), accent: RGB(0.98, 0.98, 1.0),
+                price: 4500, handling: 1.6, lives: 2, comboBonus: 1.4)
     ]
 
     static func spec(_ id: String) -> CarSpec {

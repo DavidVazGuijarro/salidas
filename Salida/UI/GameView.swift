@@ -282,6 +282,20 @@ private struct ResultOverlay: View {
                 }
                 .padding(.vertical, 6)
 
+                if !result.achievementsDone.isEmpty {
+                    VStack(spacing: 4) {
+                        ForEach(result.achievementsDone, id: \.self) { name in
+                            HStack(spacing: 8) {
+                                Image(systemName: "medal.fill")
+                                Text("Logro: \(name)")
+                                    .lineLimit(1)
+                            }
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.amber.color)
+                        }
+                    }
+                }
+
                 if result.missionBonus > 0 {
                     VStack(spacing: 4) {
                         ForEach(result.missionsDone, id: \.self) { title in

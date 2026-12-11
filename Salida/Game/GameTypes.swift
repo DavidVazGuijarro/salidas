@@ -15,6 +15,7 @@ struct RunResult: Equatable {
     var coins = 0
     var mode: GameMode = .free
     var newBest = false
+    var achievementsDone: [String] = []
     /// Monedas de bonificación por misiones completadas en esta partida.
     var missionBonus = 0
     var missionsDone: [String] = []
@@ -51,7 +52,10 @@ struct StageStyle {
         StageStyle(name: "Campo", grass: RGB(0.16, 0.38, 0.20), deco: RGB(0.10, 0.32, 0.15), asphalt: RGB(0.17, 0.18, 0.20)),
         StageStyle(name: "Costa", grass: RGB(0.78, 0.70, 0.48), deco: RGB(0.22, 0.52, 0.34), asphalt: RGB(0.19, 0.20, 0.23)),
         StageStyle(name: "Otoño", grass: RGB(0.42, 0.31, 0.15), deco: RGB(0.80, 0.38, 0.10), asphalt: RGB(0.16, 0.16, 0.18)),
-        StageStyle(name: "Montaña", grass: RGB(0.38, 0.43, 0.47), deco: RGB(0.20, 0.30, 0.30), asphalt: RGB(0.20, 0.21, 0.24))
+        StageStyle(name: "Montaña", grass: RGB(0.38, 0.43, 0.47), deco: RGB(0.20, 0.30, 0.30), asphalt: RGB(0.20, 0.21, 0.24)),
+        StageStyle(name: "Desierto", grass: RGB(0.80, 0.62, 0.36), deco: RGB(0.36, 0.48, 0.22), asphalt: RGB(0.20, 0.19, 0.19)),
+        StageStyle(name: "Nieve", grass: RGB(0.90, 0.93, 0.96), deco: RGB(0.14, 0.34, 0.24), asphalt: RGB(0.22, 0.23, 0.26)),
+        StageStyle(name: "Ciudad", grass: RGB(0.34, 0.35, 0.38), deco: RGB(0.45, 0.50, 0.58), asphalt: RGB(0.12, 0.12, 0.14))
     ]
 }
 

@@ -3,13 +3,17 @@ import SwiftUI
 struct MenuView: View {
     @EnvironmentObject private var store: GameStore
     @AppStorage("salida.view3d") private var view3D = true
+    @AppStorage("salida.reduceFx") private var reduceFx = false
+    @State private var chestReward: Int?
     let onPlay: (GameMode) -> Void
     let onGarage: () -> Void
+    let onAchievements: () -> Void
 
     var body: some View {
         ZStack {
             RoadBackdrop().ignoresSafeArea()
 
+            ScrollView(showsIndicators: false) {
             VStack(spacing: 22) {
                 Spacer(minLength: 16)
                 titleSign
@@ -35,6 +39,14 @@ struct MenuView: View {
                         icon: "car.2.fill"
                     ) { onGarage() }
 
+                    if store.chestAvailable {
+                        MenuButton(
+                            title: "Cofre diario",
+                            subtitle: store.streak > 0 ? "Racha de \(store.streak) días" : "Empieza tu racha",
+                            icon: "gift.fill"
+                        ) { chestReward = store.claimChest() }
+                    }
+
                     MenuButton(
                         title: "Clasificación",
                         subtitle: "Game Center",
@@ -47,6 +59,18 @@ struct MenuView: View {
                     .frame(maxWidth: 440)
 
                 HStack(spacing: 14) {
+                    IconToggle(
+                        onIcon: "medal.fill",
+                        offIcon: "medal.fill",
+                        isOn: true
+                    ) { onAchievements() }
+
+                    IconToggle(
+                        onIcon: "sparkles",
+                        offIcon: "sparkles",
+                        isOn: !reduceFx
+                    ) { reduceFx.toggle() }
+
                     IconToggle(
                         onIcon: "view.3d",
                         offIcon: "view.2d",
@@ -72,8 +96,18 @@ struct MenuView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .onAppear { store.refreshMissions() }
+        .alert("Cofre diario", isPresented: Binding(
+            get: { chestReward != nil },
+            set: { if !$0 { chestReward = nil } }
+        )) {
+            Button("Genial") { chestReward = nil }
+        } message: {
+            Text("+\(chestReward ?? 0) monedas. Vuelve mañana para mantener la racha (\(store.streak) días).")
+        }
     }
 
     private var titleSign: some View {

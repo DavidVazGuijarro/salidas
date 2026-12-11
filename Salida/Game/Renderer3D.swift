@@ -62,6 +62,14 @@ final class Renderer3D: ObservableObject {
     private var speedPS: SCNParticleSystem?
     private var pickupNodes: [ObjectIdentifier: SCNNode] = [:]
     private var camRoll: CGFloat = 0
+    private var baseSky = RGB(0.6, 0.78, 0.94)
+    private var baseAmbient: CGFloat = 620
+    private var baseSun: CGFloat = 850
+    private var baseFogStart: CGFloat = 30
+    private var baseFogEnd: CGFloat = 72
+    private let headSpot = SCNLight()
+    private var weatherNow: Weather = .clear
+    private var reduceFx: Bool { UserDefaults.standard.bool(forKey: "salida.reduceFx") }
     private var landKick: CGFloat = 0
     private var wasAirborne = false
 
@@ -109,6 +117,14 @@ final class Renderer3D: ObservableObject {
         ambient.type = .ambient
         ambient.intensity = 600
         ambientNode.light = ambient
+
+        headSpot.type = .spot
+        headSpot.intensity = 2200
+        headSpot.color = SKColor(red: 1, green: 0.95, blue: 0.78, alpha: 1)
+        headSpot.spotInnerAngle = 25
+        headSpot.spotOuterAngle = 70
+        headSpot.attenuationStartDistance = 4
+        headSpot.attenuationEndDistance = 38
 
         let sun = SCNLight()
         sun.type = .directional
@@ -345,21 +361,45 @@ final class Renderer3D: ObservableObject {
         }
     }
 
+    /// Ciclo continuo día → atardecer → noche → amanecer según la distancia recorrida.
+    private func applyDayCycle(_ s: Snapshot3D) {
+        guard weatherNow != .night else { return }
+        let cycles = (s.distance / max(1, s.unit)) / 30000
+        let phase = 0.5 + 0.5 * sin(cycles * 2 * .pi + .pi / 2)       // 1 mediodía, 0 medianoche
+        let day = max(0, min(1, (phase - 0.12) / 0.55))
+
+        func mix(_ a: RGB, _ b: RGB, _ t: CGFloat) -> RGB {
+            let k = Double(max(0, min(1, t)))
+            return RGB(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
+        }
+        let night = RGB(0.02, 0.03, 0.08)
+        let dusk = mix(RGB(0.90, 0.46, 0.28), baseSky, 0.25)
+        let sky = day < 0.5 ? mix(night, dusk, day * 2) : mix(dusk, baseSky, (day - 0.5) * 2)
+
+        scene.background.contents = sky.sk
+        scene.fogColor = sky.sk
+        scene.fogStartDistance = baseFogStart * (0.55 + 0.45 * day)
+        scene.fogEndDistance = baseFogEnd * (0.65 + 0.35 * day)
+        ambientNode.light?.intensity = baseAmbient * (0.22 + 0.78 * day)
+        sunNode.light?.intensity = baseSun * day
+        headlight.light = day < 0.4 ? headSpot : nil
+    }
+
     private func applyWeather(_ s: Snapshot3D) {
         rainNode?.removeFromParentNode()
         rainNode = nil
         headlight.light = nil
 
-        let sky: SKColor
+        let sky: RGB
         var fogStart: CGFloat = 30
         var fogEnd: CGFloat = 72
         var ambient: CGFloat = 620
         var sun: CGFloat = 850
         switch s.weather {
         case .clear:
-            sky = SKColor(red: 0.60, green: 0.78, blue: 0.94, alpha: 1)
+            sky = RGB(0.60, 0.78, 0.94)
         case .rain:
-            sky = SKColor(red: 0.42, green: 0.47, blue: 0.54, alpha: 1)
+            sky = RGB(0.42, 0.47, 0.54)
             fogStart = 16; fogEnd = 54; ambient = 480; sun = 420
             let rain = SCNParticleSystem()
             rain.birthRate = 900
@@ -379,23 +419,21 @@ final class Renderer3D: ObservableObject {
             fxRoot.addChildNode(node)
             rainNode = node
         case .night:
-            sky = SKColor(red: 0.02, green: 0.03, blue: 0.08, alpha: 1)
+            sky = RGB(0.02, 0.03, 0.08)
             fogStart = 10; fogEnd = 46; ambient = 150; sun = 0
-            let spot = SCNLight()
-            spot.type = .spot
-            spot.intensity = 2200
-            spot.color = SKColor(red: 1, green: 0.95, blue: 0.78, alpha: 1)
-            spot.spotInnerAngle = 25
-            spot.spotOuterAngle = 70
-            spot.attenuationStartDistance = 4
-            spot.attenuationEndDistance = 38
-            headlight.light = spot
+            headlight.light = headSpot
         case .fog:
-            sky = SKColor(red: 0.78, green: 0.80, blue: 0.83, alpha: 1)
+            sky = RGB(0.78, 0.80, 0.83)
             fogStart = 5; fogEnd = 30
         }
-        scene.background.contents = sky
-        scene.fogColor = sky
+        baseSky = sky
+        baseAmbient = ambient
+        baseSun = sun
+        baseFogStart = fogStart
+        baseFogEnd = fogEnd
+        weatherNow = s.weather
+        scene.background.contents = sky.sk
+        scene.fogColor = sky.sk
         scene.fogStartDistance = fogStart
         scene.fogEndDistance = fogEnd
         ambientNode.light?.intensity = ambient
@@ -707,6 +745,7 @@ final class Renderer3D: ObservableObject {
 
         if playerNode == nil { buildPlayer(game) }
         configureIfNeeded(s)
+        applyDayCycle(s)
 
         func wx(_ x: CGFloat) -> CGFloat { (x - cx) * k }
         func wz(_ y: CGFloat) -> CGFloat { -(y - s.playerY) * k }
@@ -930,7 +969,7 @@ final class Renderer3D: ObservableObject {
         let baseZ = 12.5 - 1.6 * speedK
 
         var pos = v3(camX, baseY, baseZ)
-        let kick = game.consumeShake()
+        let kick = reduceFx ? (game.consumeShake() * 0) : game.consumeShake()
         if kick > 0 {
             shakeAmp = max(shakeAmp, 0.28 * min(1.2, kick))
             shakeT = 1
@@ -950,7 +989,7 @@ final class Renderer3D: ObservableObject {
 
         // Líneas de velocidad
         let lines = max(0, min(1, (s.speed / max(1, s.unit) - 450) / 400))
-        speedPS?.birthRate = 150 * lines + (s.turbo ? 160 : 0)
+        speedPS?.birthRate = reduceFx ? 0 : 150 * lines + (s.turbo ? 160 : 0)
     }
 
     // MARK: - Textos flotantes
