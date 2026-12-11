@@ -1,0 +1,780 @@
+import SceneKit
+import SpriteKit
+import CoreGraphics
+import Foundation
+import Combine
+#if canImport(UIKit)
+import UIKit
+private typealias PFont = UIFont
+#else
+import AppKit
+private typealias PFont = NSFont
+#endif
+
+#if os(macOS)
+private typealias SF = CGFloat
+#else
+private typealias SF = Float
+#endif
+
+private func v3(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> SCNVector3 {
+    SCNVector3(SF(x), SF(y), SF(z))
+}
+
+/// Vista 3D con cámara de persecución, estilo "runner".
+/// No tiene lógica de juego: cada fotograma lee la `Snapshot3D` de la escena de
+/// SpriteKit (que sigue haciendo toda la simulación) y mueve los modelos 3D.
+///
+/// Escala: un carril mide 3 unidades. X es lateral, Y es altura y el avance es -Z.
+final class Renderer3D: ObservableObject {
+
+    let scene = SCNScene()
+    let cameraNode = SCNNode()
+
+    private weak var game: GameScene?
+
+    // Constantes de mundo
+    private let laneUnits: CGFloat = 3
+    private let tileLength: CGFloat = 12
+    private let tileCount = 9
+    private let treePeriod: CGFloat = 96
+
+    // Nodos
+    private let aimNode = SCNNode()
+    private let ambientNode = SCNNode()
+    private let sunNode = SCNNode()
+    private let tilesRoot = SCNNode()
+    private let treesRoot = SCNNode()
+    private let entities = SCNNode()
+    private let fxRoot = SCNNode()
+    private var tiles: [SCNNode] = []
+    private var trees: [(node: SCNNode, z0: CGFloat)] = []
+    private var playerNode: SCNNode?
+    private var playerBlob = SCNNode()
+    private var headlight = SCNNode()
+    private var rainNode: SCNNode?
+    private var exitRoot: SCNNode?
+    private var exitBuiltFor = -1
+
+    private var carNodes: [ObjectIdentifier: SCNNode] = [:]
+    private var coinNodes: [ObjectIdentifier: SCNNode] = [:]
+    private var groundNodes: [ObjectIdentifier: SCNNode] = [:]
+
+    // Estado
+    private var configuredKey = ""
+    private var camX: CGFloat = 0
+    private var shakeAmp: CGFloat = 0
+    private var shakeT: CGFloat = 0
+    private var textureCache: [String: SCNMaterial] = [:]
+    private var imageCache: [String: CGImage] = [:]
+
+    init(game: GameScene) {
+        self.game = game
+        setupStatic()
+        game.onFrame = { [weak self] in self?.sync() }
+        game.onFloat = { [weak self] text, point, color in self?.popup(text, at: point, color: color) }
+    }
+
+    deinit {
+        game?.onFrame = nil
+        game?.onFloat = nil
+    }
+
+    // MARK: - Escena base
+
+    private func setupStatic() {
+        let camera = SCNCamera()
+        camera.fieldOfView = 62
+        camera.zNear = 0.1
+        camera.zFar = 160
+        cameraNode.camera = camera
+        cameraNode.position = v3(0, 6.3, 12)
+        aimNode.position = v3(0, 1.4, -12)
+        let look = SCNLookAtConstraint(target: aimNode)
+        look.isGimbalLockEnabled = true
+        cameraNode.constraints = [look]
+
+        let ambient = SCNLight()
+        ambient.type = .ambient
+        ambient.intensity = 600
+        ambientNode.light = ambient
+
+        let sun = SCNLight()
+        sun.type = .directional
+        sun.intensity = 850
+        sunNode.light = sun
+        sunNode.eulerAngles = v3(-1.0, 0.5, 0)
+
+        let root = scene.rootNode
+        root.addChildNode(cameraNode)
+        root.addChildNode(aimNode)
+        root.addChildNode(ambientNode)
+        root.addChildNode(sunNode)
+        root.addChildNode(tilesRoot)
+        root.addChildNode(treesRoot)
+        root.addChildNode(entities)
+        root.addChildNode(fxRoot)
+        scene.fogColor = SKColor(white: 0.8, alpha: 1)
+    }
+
+    // MARK: - Materiales y texturas
+
+    private func mat(_ color: SKColor, shiny: CGFloat = 0.5, emission: SKColor? = nil) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .blinn
+        m.diffuse.contents = color
+        m.specular.contents = SKColor(white: 1, alpha: 1)
+        m.shininess = shiny
+        if let emission { m.emission.contents = emission }
+        return m
+    }
+
+    private func flatMaterial(image: CGImage?) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = image
+        m.isDoubleSided = true
+        m.writesToDepthBuffer = false
+        return m
+    }
+
+    private func cached(_ key: String, _ make: () -> CGImage?) -> CGImage? {
+        if let image = imageCache[key] { return image }
+        let image = make()
+        if let image { imageCache[key] = image }
+        return image
+    }
+
+    /// Mosaico de calzada: asfalto, huellas, líneas, arcén y bordillos.
+    private func roadTileImage(style: StageStyle, seed: UInt64) -> CGImage? {
+        let ppu: CGFloat = 24
+        let W: CGFloat = 17
+        let H = tileLength
+        return TextureFactory.render(size: CGSize(width: W * ppu, height: H * ppu), scale: 1) { ctx in
+            ctx.setShouldAntialias(false)
+            func px(_ worldX: CGFloat) -> CGFloat { (worldX + 8.5) * ppu }
+
+            // Asfalto y arcén
+            ctx.setFillColor(style.asphalt.cg)
+            ctx.fill(CGRect(x: px(-7.5), y: 0, width: 12 * ppu, height: H * ppu))
+            ctx.setFillColor(style.asphalt.shade(1.45).cg)
+            ctx.fill(CGRect(x: px(4.5), y: 0, width: 3 * ppu, height: H * ppu))
+
+            // Bordillos rojiblancos
+            for k in 0..<Int(H / 3) {
+                let red = k % 2 == 0
+                ctx.setFillColor(red ? CGColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+                let y = CGFloat(k) * 3 * ppu
+                ctx.fill(CGRect(x: 0, y: y, width: ppu, height: 3 * ppu))
+                ctx.fill(CGRect(x: px(7.5), y: y, width: ppu, height: 3 * ppu))
+            }
+
+            // Huellas de neumático
+            for lane in 0..<5 {
+                let c = CGFloat(lane - 2) * 3
+                for off in [-0.75, 0.75] {
+                    ctx.setFillColor(CGColor(gray: 0, alpha: 0.08))
+                    ctx.fill(CGRect(x: px(c + CGFloat(off)) - 0.22 * ppu, y: 0, width: 0.44 * ppu, height: H * ppu))
+                }
+            }
+
+            // Granulado
+            var g = SplitMix64(seed: seed)
+            let count = Int(W * H * ppu * ppu / 60)
+            for _ in 0..<count {
+                let x = CGFloat(Double.random(in: 0..<1, using: &g)) * (W - 2) * ppu + ppu
+                let y = CGFloat(Double.random(in: 0..<1, using: &g)) * H * ppu
+                let light = Double.random(in: 0..<1, using: &g) < 0.45
+                let a = 0.05 + Double.random(in: 0..<1, using: &g) * 0.10
+                let d = 1 + CGFloat(Int(Double.random(in: 0..<1, using: &g) * 2.2))
+                ctx.setFillColor(light ? CGColor(gray: 1, alpha: a) : CGColor(gray: 0, alpha: a * 1.4))
+                ctx.fill(CGRect(x: x, y: y, width: d, height: d))
+            }
+
+            // Líneas continuas (borde izquierdo, arcén y borde derecho)
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
+            let lw = 0.16 * ppu
+            for wx in [-7.5, 4.5, 7.5] as [CGFloat] {
+                ctx.fill(CGRect(x: px(wx) - lw / 2, y: 0, width: lw, height: H * ppu))
+            }
+            // Discontinuas
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.8))
+            for wx in [-4.5, -1.5, 1.5] as [CGFloat] {
+                var y: CGFloat = 0
+                while y < H {
+                    ctx.fill(CGRect(x: px(wx) - lw / 2, y: y * ppu, width: lw, height: 3 * ppu))
+                    y += 6
+                }
+            }
+        }
+    }
+
+    private func grassImage(style: StageStyle, seed: UInt64) -> CGImage? {
+        TextureFactory.render(size: CGSize(width: 128, height: 128), scale: 1) { ctx in
+            ctx.setShouldAntialias(false)
+            ctx.setFillColor(style.grass.cg)
+            ctx.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+            var g = SplitMix64(seed: seed)
+            for _ in 0..<900 {
+                let x = CGFloat(Double.random(in: 0..<1, using: &g)) * 128
+                let y = CGFloat(Double.random(in: 0..<1, using: &g)) * 128
+                let light = Double.random(in: 0..<1, using: &g) < 0.5
+                let a = 0.06 + Double.random(in: 0..<1, using: &g) * 0.12
+                ctx.setFillColor(light ? CGColor(gray: 1, alpha: a) : CGColor(gray: 0, alpha: a))
+                ctx.fill(CGRect(x: x, y: y, width: 2, height: 3))
+            }
+        }
+    }
+
+    private func chevronStripImage() -> CGImage? {
+        TextureFactory.render(size: CGSize(width: 96, height: 192), scale: 1) { ctx in
+            ctx.setFillColor(CGColor(red: 0.0, green: 0.52, blue: 0.34, alpha: 0.55))
+            ctx.fill(CGRect(x: 0, y: 0, width: 96, height: 192))
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
+            ctx.setLineWidth(9)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: CGPoint(x: 22, y: 60))
+            ctx.addLine(to: CGPoint(x: 48, y: 100))
+            ctx.addLine(to: CGPoint(x: 74, y: 60))
+            ctx.strokePath()
+        }
+    }
+
+    // MARK: - Configuración por tramo / clima
+
+    private func configureIfNeeded(_ s: Snapshot3D) {
+        let key = "\(s.stage)-\(s.weather)"
+        guard key != configuredKey else { return }
+        configuredKey = key
+
+        let styleIndex = s.stage % StageStyle.all.count
+        let seed = UInt64(1000 + styleIndex)
+
+        // Calzada y hierba
+        let roadMat = flatMaterial(image: cached("road-\(styleIndex)") { roadTileImage(style: s.style, seed: seed) })
+        roadMat.lightingModel = .lambert
+        roadMat.writesToDepthBuffer = true
+        let grassMat = flatMaterial(image: cached("grass-\(styleIndex)") { grassImage(style: s.style, seed: seed &+ 7) })
+        grassMat.lightingModel = .lambert
+        grassMat.writesToDepthBuffer = true
+        grassMat.diffuse.wrapS = .repeat
+        grassMat.diffuse.wrapT = .repeat
+        grassMat.diffuse.contentsTransform = SCNMatrix4MakeScale(12, 2.4, 1)
+
+        tilesRoot.childNodes.forEach { $0.removeFromParentNode() }
+        tiles.removeAll()
+        let roadPlane = SCNPlane(width: 17, height: tileLength)
+        roadPlane.materials = [roadMat]
+        let grassPlane = SCNPlane(width: 60, height: tileLength)
+        grassPlane.materials = [grassMat]
+        for _ in 0..<tileCount {
+            let tile = SCNNode()
+            let road = SCNNode(geometry: roadPlane)
+            road.eulerAngles = v3(-.pi / 2, 0, 0)
+            tile.addChildNode(road)
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let grass = SCNNode(geometry: grassPlane)
+                grass.eulerAngles = v3(-.pi / 2, 0, 0)
+                grass.position = v3(side * (8.5 + 30), -0.03, 0)
+                tile.addChildNode(grass)
+            }
+            tilesRoot.addChildNode(tile)
+            tiles.append(tile)
+        }
+
+        buildTrees(style: s.style, seed: seed)
+        applyWeather(s)
+    }
+
+    private func buildTrees(style: StageStyle, seed: UInt64) {
+        treesRoot.childNodes.forEach { $0.removeFromParentNode() }
+        trees.removeAll()
+        var g = SplitMix64(seed: seed &+ 99)
+        let trunkMat = mat(SKColor(red: 0.30, green: 0.20, blue: 0.12, alpha: 1), shiny: 0.1)
+        let leafA = mat(style.deco.sk, shiny: 0.2)
+        let leafB = mat(style.deco.shade(1.25).sk, shiny: 0.2)
+        for i in 0..<44 {
+            let side: CGFloat = i % 2 == 0 ? -1 : 1
+            let x = side * (CGFloat(Double.random(in: 0..<1, using: &g)) * 22 + 10.5)
+            let z0 = CGFloat(Double.random(in: 0..<1, using: &g)) * treePeriod
+            let sc = CGFloat(0.8 + Double.random(in: 0..<1, using: &g) * 1.0)
+
+            let tree = SCNNode()
+            let trunk = SCNNode(geometry: SCNCylinder(radius: 0.28, height: 2.2))
+            trunk.geometry?.materials = [trunkMat]
+            trunk.position = v3(0, 1.1, 0)
+            tree.addChildNode(trunk)
+            let crown = SCNNode(geometry: SCNSphere(radius: 1.7))
+            crown.geometry?.materials = [i % 3 == 0 ? leafB : leafA]
+            crown.position = v3(0, 3.3, 0)
+            crown.scale = v3(1, 1.15, 1)
+            tree.addChildNode(crown)
+            tree.scale = v3(sc, sc, sc)
+            tree.position = v3(x, 0, 0)
+            treesRoot.addChildNode(tree)
+            trees.append((tree, z0))
+        }
+    }
+
+    private func applyWeather(_ s: Snapshot3D) {
+        rainNode?.removeFromParentNode()
+        rainNode = nil
+        headlight.light = nil
+
+        let sky: SKColor
+        var fogStart: CGFloat = 30
+        var fogEnd: CGFloat = 72
+        var ambient: CGFloat = 620
+        var sun: CGFloat = 850
+        switch s.weather {
+        case .clear:
+            sky = SKColor(red: 0.60, green: 0.78, blue: 0.94, alpha: 1)
+        case .rain:
+            sky = SKColor(red: 0.42, green: 0.47, blue: 0.54, alpha: 1)
+            fogStart = 16; fogEnd = 54; ambient = 480; sun = 420
+            let rain = SCNParticleSystem()
+            rain.birthRate = 900
+            rain.particleLifeSpan = 0.7
+            rain.particleVelocity = 46
+            rain.emittingDirection = v3(0, -1, 0)
+            rain.spreadingAngle = 4
+            rain.emitterShape = SCNBox(width: 46, height: 0.1, length: 70, chamferRadius: 0)
+            rain.particleImage = TextureFactory.dropImage()
+            rain.particleSize = 0.07
+            rain.stretchFactor = 0.18
+            rain.particleColor = SKColor(white: 1, alpha: 0.5)
+            rain.blendMode = .alpha
+            let node = SCNNode()
+            node.position = v3(0, 24, -18)
+            node.addParticleSystem(rain)
+            fxRoot.addChildNode(node)
+            rainNode = node
+        case .night:
+            sky = SKColor(red: 0.02, green: 0.03, blue: 0.08, alpha: 1)
+            fogStart = 10; fogEnd = 46; ambient = 150; sun = 0
+            let spot = SCNLight()
+            spot.type = .spot
+            spot.intensity = 2200
+            spot.color = SKColor(red: 1, green: 0.95, blue: 0.78, alpha: 1)
+            spot.spotInnerAngle = 25
+            spot.spotOuterAngle = 70
+            spot.attenuationStartDistance = 4
+            spot.attenuationEndDistance = 38
+            headlight.light = spot
+        case .fog:
+            sky = SKColor(red: 0.78, green: 0.80, blue: 0.83, alpha: 1)
+            fogStart = 5; fogEnd = 30
+        }
+        scene.background.contents = sky
+        scene.fogColor = sky
+        scene.fogStartDistance = fogStart
+        scene.fogEndDistance = fogEnd
+        ambientNode.light?.intensity = ambient
+        sunNode.light?.intensity = sun
+    }
+
+    // MARK: - Modelos
+
+    private func buildVehicle(kind: VehicleKind, w: CGFloat, l: CGFloat, body: RGB, accent: RGB) -> SCNNode {
+        let root = SCNNode()
+        let bodyMat = mat(body.sk, shiny: 0.9)
+        let bodyDark = mat(body.shade(0.8).sk, shiny: 0.6)
+        let glass = mat(SKColor(red: 0.05, green: 0.09, blue: 0.14, alpha: 1), shiny: 1.0)
+        let accentMat = mat(accent.sk, shiny: 0.5)
+        let wheelMat = mat(SKColor(white: 0.04, alpha: 1), shiny: 0.1)
+        let hubMat = mat(SKColor(white: 0.55, alpha: 1), shiny: 0.8)
+
+        func box(_ bw: CGFloat, _ bh: CGFloat, _ bl: CGFloat, _ round: CGFloat, _ m: SCNMaterial,
+                 y: CGFloat, z: CGFloat = 0, x: CGFloat = 0) {
+            let g = SCNBox(width: bw, height: bh, length: bl, chamferRadius: round)
+            g.materials = [m]
+            let n = SCNNode(geometry: g)
+            n.position = v3(x, y, z)
+            root.addChildNode(n)
+        }
+
+        let wheelZs: [CGFloat]
+        switch kind {
+        case .car:
+            box(w, 0.62, l, 0.22, bodyMat, y: 0.68)
+            box(w * 0.14, 0.03, l * 0.92, 0, accentMat, y: 1.0)
+            box(w * 0.84, 0.56, l * 0.44, 0.2, glass, y: 1.2, z: l * 0.06)
+            box(w * 0.78, 0.07, l * 0.30, 0.03, bodyDark, y: 1.5, z: l * 0.06)
+            wheelZs = [-l * 0.30, l * 0.30]
+        case .van:
+            box(w, 0.7, l, 0.2, bodyMat, y: 0.74)
+            box(w * 0.94, 1.1, l * 0.66, 0.15, mat(body.shade(1.12).sk, shiny: 0.6), y: 1.5, z: l * 0.16)
+            box(w * 0.84, 0.5, l * 0.24, 0.12, glass, y: 1.35, z: -l * 0.30)
+            box(w * 0.96, 0.12, l * 0.66, 0, accentMat, y: 1.35, z: l * 0.16)
+            wheelZs = [-l * 0.30, l * 0.28]
+        case .truck:
+            box(w * 0.96, 0.7, l, 0.15, bodyDark, y: 0.78)
+            box(w * 0.92, 1.4, l * 0.2, 0.18, bodyMat, y: 1.5, z: -l * 0.38)
+            box(w * 0.80, 0.5, l * 0.12, 0.1, glass, y: 1.85, z: -l * 0.45)
+            box(w * 0.98, 2.2, l * 0.72, 0.1, mat(SKColor(white: 0.9, alpha: 1), shiny: 0.4), y: 1.9, z: l * 0.14)
+            box(w, 0.28, l * 0.72, 0, accentMat, y: 1.55, z: l * 0.14)
+            wheelZs = [-l * 0.38, l * 0.18, l * 0.34]
+        }
+
+        for z in wheelZs {
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let cyl = SCNCylinder(radius: 0.38, height: 0.34)
+                cyl.materials = [wheelMat]
+                let wheel = SCNNode(geometry: cyl)
+                wheel.eulerAngles = v3(0, 0, .pi / 2)
+                wheel.position = v3(side * (w / 2 - 0.05), 0.38, z)
+                root.addChildNode(wheel)
+                let hubGeo = SCNCylinder(radius: 0.18, height: 0.36)
+                hubGeo.materials = [hubMat]
+                let hub = SCNNode(geometry: hubGeo)
+                hub.eulerAngles = v3(0, 0, .pi / 2)
+                hub.position = wheel.position
+                root.addChildNode(hub)
+            }
+        }
+
+        // Faros y pilotos
+        let head = mat(SKColor(white: 1, alpha: 1), shiny: 1, emission: SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1))
+        let tail = mat(SKColor(red: 0.5, green: 0, blue: 0, alpha: 1), shiny: 0.5, emission: SKColor(red: 1, green: 0.1, blue: 0.1, alpha: 1))
+        for side in [-1.0, 1.0] as [CGFloat] {
+            box(w * 0.22, 0.16, 0.06, 0.02, head, y: 0.78, z: -l / 2 - 0.01, x: side * w * 0.3)
+            box(w * 0.22, 0.16, 0.06, 0.02, tail, y: 0.78, z: l / 2 + 0.01, x: side * w * 0.3)
+        }
+
+        // Sombra
+        let blob = SCNPlane(width: w * 1.5, height: l * 1.25)
+        let bm = SCNMaterial()
+        bm.lightingModel = .constant
+        bm.diffuse.contents = SKColor.black
+        bm.transparent.contents = cached("blob") { TextureFactory.glowImage() }
+        bm.writesToDepthBuffer = false
+        blob.materials = [bm]
+        let blobNode = SCNNode(geometry: blob)
+        blobNode.eulerAngles = v3(-.pi / 2, 0, 0)
+        blobNode.position = v3(0, 0.04, 0)
+        blobNode.opacity = 0.8
+        blobNode.name = "blob"
+        root.addChildNode(blobNode)
+        return root
+    }
+
+    private func buildCoin() -> SCNNode {
+        let cyl = SCNCylinder(radius: 0.6, height: 0.14)
+        let rim = mat(SKColor(red: 0.95, green: 0.70, blue: 0.12, alpha: 1), shiny: 0.9,
+                      emission: SKColor(red: 0.25, green: 0.16, blue: 0.0, alpha: 1))
+        let face = SCNMaterial()
+        face.lightingModel = .constant
+        face.diffuse.contents = cached("coin") { TextureFactory.coinImage() }
+        cyl.materials = [rim, face, face]
+        let disc = SCNNode(geometry: cyl)
+        disc.eulerAngles = v3(.pi / 2, 0, 0)
+        let holder = SCNNode()
+        holder.addChildNode(disc)
+        holder.position.y = SF(1.2)
+        holder.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 1.1)))
+        let root = SCNNode()
+        root.addChildNode(holder)
+        return root
+    }
+
+    private func buildGround(kind: Int, w: CGFloat, l: CGFloat) -> SCNNode {
+        let root = SCNNode()
+        switch kind {
+        case 2:
+            // Rampa: caja inclinada, el borde alto mira hacia delante (-Z)
+            let angle: CGFloat = 0.30
+            let thick: CGFloat = 0.25
+            let box = SCNBox(width: w, height: thick, length: l, chamferRadius: 0.04)
+            let side = mat(SKColor(red: 1.0, green: 0.78, blue: 0.10, alpha: 1), shiny: 0.6)
+            let dark = mat(SKColor(white: 0.25, alpha: 1), shiny: 0.3)
+            let top = SCNMaterial()
+            top.lightingModel = .constant
+            top.diffuse.contents = cached("ramp") { TextureFactory.rampImage() }
+            // Orden de SCNBox: frente, derecha, atrás, izquierda, arriba, abajo
+            box.materials = [dark, side, dark, side, top, dark]
+            let node = SCNNode(geometry: box)
+            node.eulerAngles = v3(angle, 0, 0)
+            node.position = v3(0, sin(angle) * l / 2 + thick / 2, 0)
+            root.addChildNode(node)
+            // Cuña de relleno bajo la rampa
+            let fill = SCNBox(width: w * 0.94, height: sin(angle) * l * 0.5, length: l * 0.9, chamferRadius: 0)
+            fill.materials = [dark]
+            let fillNode = SCNNode(geometry: fill)
+            fillNode.position = v3(0, sin(angle) * l * 0.25 - 0.02, l * 0.04)
+            fillNode.eulerAngles = v3(angle * 0.9, 0, 0)
+            root.addChildNode(fillNode)
+        default:
+            let plane = SCNPlane(width: w, height: l)
+            let key = kind == 0 ? "pothole" : "crack"
+            plane.materials = [flatMaterial(image: cached(key) {
+                kind == 0 ? TextureFactory.potholeImage() : TextureFactory.crackImage()
+            })]
+            let node = SCNNode(geometry: plane)
+            node.eulerAngles = v3(-.pi / 2, 0, 0)
+            node.position = v3(0, 0.05, 0)
+            root.addChildNode(node)
+        }
+        return root
+    }
+
+    private func textNode(_ text: String, color: SKColor, size: CGFloat) -> SCNNode {
+        let t = SCNText(string: text, extrusionDepth: 0.08)
+        t.font = PFont.boldSystemFont(ofSize: 1)
+        t.flatness = 0.05
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = color
+        t.materials = [m]
+        let node = SCNNode(geometry: t)
+        let (mn, mx) = node.boundingBox
+        node.pivot = SCNMatrix4MakeTranslation((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, 0)
+        node.scale = v3(size, size, size)
+        return node
+    }
+
+    private func buildPlayer(_ game: GameScene) {
+        playerNode?.removeFromParentNode()
+        let car = game.car
+        let w = laneUnits * 0.6
+        let l = w * car.kind.length
+        let node = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent)
+        node.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
+        headlight = SCNNode()
+        headlight.position = v3(0, 1.6, -l / 2)
+        node.addChildNode(headlight)
+        entities.addChildNode(node)
+        playerNode = node
+
+        playerBlob.removeFromParentNode()
+        let blob = SCNPlane(width: w * 1.5, height: l * 1.25)
+        let bm = SCNMaterial()
+        bm.lightingModel = .constant
+        bm.diffuse.contents = SKColor.black
+        bm.transparent.contents = cached("blob") { TextureFactory.glowImage() }
+        bm.writesToDepthBuffer = false
+        blob.materials = [bm]
+        playerBlob = SCNNode(geometry: blob)
+        playerBlob.eulerAngles = v3(-.pi / 2, 0, 0)
+        playerBlob.opacity = 0.8
+        entities.addChildNode(playerBlob)
+        configuredKey = ""   // vuelve a montar luces con la nueva cabeza
+    }
+
+    // MARK: - Fotograma
+
+    private func sync() {
+        guard let game else { return }
+        let s = game.snapshot3D()
+        guard s.laneW > 0 else { return }
+        let k = laneUnits / s.laneW
+        let cx = s.roadLeft + s.laneW * 2.5
+
+        if playerNode == nil { buildPlayer(game) }
+        configureIfNeeded(s)
+
+        func wx(_ x: CGFloat) -> CGFloat { (x - cx) * k }
+        func wz(_ y: CGFloat) -> CGFloat { -(y - s.playerY) * k }
+
+        // Suelo
+        let dist = s.distance * k
+        let off = dist.truncatingRemainder(dividingBy: tileLength)
+        for (i, tile) in tiles.enumerated() {
+            tile.position = v3(0, 0, 12 - tileLength * CGFloat(i) + off)
+        }
+        for t in trees {
+            let sPos = (t.z0 + dist).truncatingRemainder(dividingBy: treePeriod)
+            t.node.position.z = SF(sPos - (treePeriod - 12))
+        }
+
+        syncPlayer(s, wx: wx(s.playerX), jumpHeight: (s.big ? 4.4 : 2.0) * s.jump)
+        syncCars(s, k: k, wx: wx, wz: wz)
+        syncCoins(s, wx: wx, wz: wz)
+        syncGround(s, k: k, wx: wx, wz: wz)
+        syncExit(s, k: k, wz: wz)
+        syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 2.0) * s.jump, game: game)
+    }
+
+    private func syncPlayer(_ s: Snapshot3D, wx: CGFloat, jumpHeight: CGFloat) {
+        guard let node = playerNode else { return }
+        node.position = v3(wx, jumpHeight, 0)
+        node.eulerAngles = v3(s.big ? 0.22 * s.jump : 0, s.yaw, 0)
+        node.isHidden = s.hidden
+        playerBlob.position = v3(wx, 0.05, 0)
+        let shrink = 1 - 0.35 * min(1, jumpHeight / 3)
+        playerBlob.scale = v3(shrink, shrink, 1)
+        playerBlob.opacity = 0.8 * shrink
+    }
+
+    private func syncCars(_ s: Snapshot3D, k: CGFloat, wx: (CGFloat) -> CGFloat, wz: (CGFloat) -> CGFloat) {
+        var seen = Set<ObjectIdentifier>()
+        for c in s.cars {
+            seen.insert(c.id)
+            let node: SCNNode
+            if let existing = carNodes[c.id] {
+                node = existing
+            } else {
+                node = buildVehicle(kind: c.kind, w: c.w * k, l: c.l * k, body: c.body, accent: c.accent)
+                entities.addChildNode(node)
+                carNodes[c.id] = node
+            }
+            node.position = v3(wx(c.x), 0, wz(c.y))
+        }
+        for (id, node) in carNodes where !seen.contains(id) {
+            node.removeFromParentNode()
+            carNodes[id] = nil
+        }
+    }
+
+    private func syncCoins(_ s: Snapshot3D, wx: (CGFloat) -> CGFloat, wz: (CGFloat) -> CGFloat) {
+        var seen = Set<ObjectIdentifier>()
+        for c in s.coins {
+            seen.insert(c.id)
+            let node: SCNNode
+            if let existing = coinNodes[c.id] {
+                node = existing
+            } else {
+                node = buildCoin()
+                entities.addChildNode(node)
+                coinNodes[c.id] = node
+            }
+            node.position = v3(wx(c.x), 0, wz(c.y))
+        }
+        for (id, node) in coinNodes where !seen.contains(id) {
+            coinNodes[id] = nil
+            // Si estaba cerca del jugador, se recogió: efecto de destello
+            if abs(node.position.z) < 4 {
+                node.runAction(.sequence([
+                    .group([.scale(to: 1.9, duration: 0.18), .fadeOut(duration: 0.18)]),
+                    .removeFromParentNode()
+                ]))
+            } else {
+                node.removeFromParentNode()
+            }
+        }
+    }
+
+    private func syncGround(_ s: Snapshot3D, k: CGFloat, wx: (CGFloat) -> CGFloat, wz: (CGFloat) -> CGFloat) {
+        var seen = Set<ObjectIdentifier>()
+        for h in s.ground {
+            seen.insert(h.id)
+            let node: SCNNode
+            if let existing = groundNodes[h.id] {
+                node = existing
+            } else {
+                node = buildGround(kind: h.kind, w: h.w * k, l: h.h * k)
+                entities.addChildNode(node)
+                groundNodes[h.id] = node
+            }
+            node.position = v3(wx(h.x), 0, wz(h.y))
+        }
+        for (id, node) in groundNodes where !seen.contains(id) {
+            node.removeFromParentNode()
+            groundNodes[id] = nil
+        }
+    }
+
+    private func syncExit(_ s: Snapshot3D, k: CGFloat, wz: (CGFloat) -> CGFloat) {
+        guard let ey = s.exitY else {
+            exitRoot?.removeFromParentNode()
+            exitRoot = nil
+            exitBuiltFor = -1
+            return
+        }
+        if exitRoot == nil || exitBuiltFor != s.exitNumber {
+            exitRoot?.removeFromParentNode()
+            let root = SCNNode()
+
+            // Carril de salida con chevrones
+            let len = (s.exitTop - s.exitBottom) * k
+            let strip = SCNPlane(width: laneUnits, height: len)
+            let sm = flatMaterial(image: cached("exit-strip") { chevronStripImage() })
+            sm.diffuse.wrapT = .repeat
+            sm.diffuse.contentsTransform = SCNMatrix4MakeScale(1, SF(len / 6), 1)
+            strip.materials = [sm]
+            let stripNode = SCNNode(geometry: strip)
+            stripNode.eulerAngles = v3(-.pi / 2, 0, 0)
+            stripNode.position = v3(laneUnits * 2, 0.06, -(s.exitBottom + s.exitTop) / 2 * k)
+            root.addChildNode(stripNode)
+
+            // Meta verde
+            let gate = SCNBox(width: laneUnits, height: 0.5, length: 0.5, chamferRadius: 0.05)
+            gate.materials = [mat(SKColor(red: 0, green: 0.62, blue: 0.40, alpha: 1), shiny: 0.4,
+                                  emission: SKColor(red: 0, green: 0.25, blue: 0.15, alpha: 1))]
+            let gateNode = SCNNode(geometry: gate)
+            gateNode.position = v3(laneUnits * 2, 0.25, -s.exitTop * k)
+            root.addChildNode(gateNode)
+
+            // Pórtico con el cartel
+            let metal = mat(SKColor(white: 0.45, alpha: 1), shiny: 0.5)
+            for x in [-8.4, 8.4] as [CGFloat] {
+                let post = SCNNode(geometry: SCNCylinder(radius: 0.28, height: 8))
+                post.geometry?.materials = [metal]
+                post.position = v3(x, 4, 0)
+                root.addChildNode(post)
+            }
+            let beam = SCNNode(geometry: SCNBox(width: 17.5, height: 0.6, length: 0.6, chamferRadius: 0.05))
+            beam.geometry?.materials = [metal]
+            beam.position = v3(0, 8, 0)
+            root.addChildNode(beam)
+
+            let border = SCNNode(geometry: SCNBox(width: 9.6, height: 3.0, length: 0.2, chamferRadius: 0.1))
+            border.geometry?.materials = [mat(SKColor.white, shiny: 0.3, emission: SKColor(white: 0.25, alpha: 1))]
+            border.position = v3(laneUnits * 1.0, 6.2, 0.1)
+            root.addChildNode(border)
+            let panel = SCNNode(geometry: SCNBox(width: 9.1, height: 2.5, length: 0.2, chamferRadius: 0.08))
+            panel.geometry?.materials = [mat(SKColor(red: 0, green: 0.52, blue: 0.34, alpha: 1), shiny: 0.3,
+                                              emission: SKColor(red: 0, green: 0.18, blue: 0.10, alpha: 1))]
+            panel.position = v3(laneUnits * 1.0, 6.2, 0.25)
+            root.addChildNode(panel)
+            let label = textNode("SALIDA \(s.exitNumber)", color: SKColor.white, size: 1.45)
+            label.position = v3(laneUnits * 1.0, 6.2, 0.45)
+            root.addChildNode(label)
+
+            entities.addChildNode(root)
+            exitRoot = root
+            exitBuiltFor = s.exitNumber
+        }
+        exitRoot?.position = v3(0, 0, wz(ey))
+    }
+
+    private func syncCamera(_ s: Snapshot3D, playerWX: CGFloat, jump: CGFloat, game: GameScene) {
+        camX += (playerWX * 0.6 - camX) * 0.14
+        var pos = v3(camX, 6.4 + jump * 0.35, 12.5)
+
+        let kick = game.consumeShake()
+        if kick > 0 {
+            shakeAmp = max(shakeAmp, 0.28 * min(1.2, kick))
+            shakeT = 1
+        }
+        if shakeT > 0 {
+            let a = shakeAmp * shakeT
+            pos = v3(camX + CGFloat.random(in: -a...a), 6.4 + jump * 0.35 + CGFloat.random(in: -a...a), 12.5)
+            shakeT = max(0, shakeT - 0.07)
+            if shakeT == 0 { shakeAmp = 0 }
+        }
+        cameraNode.position = pos
+        aimNode.position = v3(camX * 0.8 + (playerWX - camX) * 0.3, 1.3 + jump * 0.2, -12)
+
+        let rel = max(0, s.speed / max(1, s.unit) - 380)
+        cameraNode.camera?.fieldOfView = 60 + min(14, rel / 45)
+    }
+
+    // MARK: - Textos flotantes
+
+    private func popup(_ text: String, at point: CGPoint, color: SKColor) {
+        guard let game else { return }
+        let s = game.snapshot3D()
+        guard s.laneW > 0 else { return }
+        let k = laneUnits / s.laneW
+        let cx = s.roadLeft + s.laneW * 2.5
+        let node = textNode(text, color: color, size: 0.7)
+        node.position = v3((point.x - cx) * k, 3.2, -(point.y - s.playerY) * k)
+        node.constraints = [SCNBillboardConstraint()]
+        fxRoot.addChildNode(node)
+        node.runAction(.sequence([
+            .group([.moveBy(x: 0, y: 2.6, z: 0, duration: 0.8), .fadeOut(duration: 0.8)]),
+            .removeFromParentNode()
+        ]))
+    }
+}

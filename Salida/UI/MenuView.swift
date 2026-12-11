@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuView: View {
     @EnvironmentObject private var store: GameStore
+    @AppStorage("salida.view3d") private var view3D = true
     let onPlay: (GameMode) -> Void
     let onGarage: () -> Void
 
@@ -43,6 +44,12 @@ struct MenuView: View {
                 .frame(maxWidth: 440)
 
                 HStack(spacing: 14) {
+                    IconToggle(
+                        onIcon: "view.3d",
+                        offIcon: "view.2d",
+                        isOn: view3D
+                    ) { view3D.toggle() }
+
                     IconToggle(
                         onIcon: "speaker.wave.2.fill",
                         offIcon: "speaker.slash.fill",

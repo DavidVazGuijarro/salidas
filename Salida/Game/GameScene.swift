@@ -42,6 +42,11 @@ final class GameScene: SKScene {
     var soundOn = true
     var hapticsOn = true
     var onEvent: ((SceneEvent) -> Void)?
+    /// Se llama al final de cada fotograma (la vista 3D se sincroniza aquí).
+    var onFrame: (() -> Void)?
+    /// Texto flotante (puntos, avisos) para la vista 3D: texto, posición 2D y color.
+    var onFloat: ((String, CGPoint, SKColor) -> Void)?
+    fileprivate var shakeKick: CGFloat = 0
 
     // MARK: - Nodos
 
@@ -518,6 +523,7 @@ final class GameScene: SKScene {
         dt = min(max(dt, 0), 1.0 / 20.0)
         guard isSetUp, running, dt > 0 else { return }
         step(dt)
+        onFrame?()
     }
 
     private func easeOut(_ x: Double) -> Double {
@@ -705,7 +711,10 @@ final class GameScene: SKScene {
         let node = SKSpriteNode(texture: tex, size: sz)
         node.position = CGPoint(x: laneX(lane), y: y)
         vehiclesNode.addChild(node)
-        vehicles.append(Vehicle(node: node, kind: kind, laneIndex: lane))
+        let vehicle = Vehicle(node: node, kind: kind, laneIndex: lane)
+        vehicle.body = colors.0
+        vehicle.accent = colors.1
+        vehicles.append(vehicle)
     }
 
     // MARK: - Salidas
@@ -1272,6 +1281,7 @@ final class GameScene: SKScene {
 
     private func floatText(_ text: String, at point: CGPoint,
                            color: SKColor = SKColor.white, fontSize: CGFloat = 22) {
+        onFloat?(text, point, color)
         let label = SKLabelNode(fontNamed: "Helvetica-Bold")
         label.text = text
         label.fontSize = fontSize * unit
@@ -1298,6 +1308,7 @@ final class GameScene: SKScene {
     }
 
     private func shake(_ strength: CGFloat = 1) {
+        shakeKick = max(shakeKick, strength)
         world.removeAction(forKey: "shake")
         world.position = .zero
         var moves: [SKAction] = []
@@ -1390,4 +1401,110 @@ final class GameScene: SKScene {
         pressActive = false
     }
     #endif
+}
+
+
+// MARK: - Datos para la vista 3D
+
+/// Fotografía del estado del juego que la vista 3D dibuja cada fotograma.
+/// La simulación sigue siendo la de SpriteKit: aquí solo se lee.
+struct Snapshot3D {
+    struct Car {
+        let id: ObjectIdentifier
+        let x: CGFloat
+        let y: CGFloat
+        let w: CGFloat
+        let l: CGFloat
+        let kind: VehicleKind
+        let body: RGB
+        let accent: RGB
+    }
+
+    struct Spot {
+        let id: ObjectIdentifier
+        let x: CGFloat
+        let y: CGFloat
+        let w: CGFloat
+        let h: CGFloat
+        /// Suelo: 0 bache, 1 grieta, 2 rampa.
+        let kind: Int
+    }
+
+    var laneW: CGFloat = 0
+    var unit: CGFloat = 1
+    var roadLeft: CGFloat = 0
+    var playerX: CGFloat = 0
+    var playerY: CGFloat = 0
+    var yaw: CGFloat = 0
+    var jump: CGFloat = 0
+    var big = false
+    var hidden = false
+    var distance: CGFloat = 0
+    var speed: CGFloat = 0
+    var stage = 0
+    var weather: Weather = .clear
+    var style = StageStyle.all[0]
+    var exitY: CGFloat?
+    var exitBottom: CGFloat = 0
+    var exitTop: CGFloat = 0
+    var exitNumber = 0
+    var cars: [Car] = []
+    var coins: [Spot] = []
+    var ground: [Spot] = []
+}
+
+extension GameScene {
+    func snapshot3D() -> Snapshot3D {
+        var s = Snapshot3D()
+        guard isSetUp, let player = player else { return s }
+        s.laneW = laneW
+        s.unit = unit
+        s.roadLeft = roadLeft
+        s.playerX = player.position.x
+        s.playerY = playerY
+        s.yaw = player.zRotation
+        if airborne {
+            s.jump = CGFloat(sin(Double.pi * min(1, airElapsed / airDuration)))
+            s.big = airBig
+        }
+        s.hidden = invulnerable > 0 && Int(invulnerable * 12) % 2 == 0
+        s.distance = distance
+        s.speed = roadSpeed
+        s.stage = stage
+        s.weather = weather
+        s.style = currentStyle
+        if let ex = exitNode {
+            s.exitY = ex.position.y
+            s.exitBottom = exitBottom
+            s.exitTop = exitTop
+            s.exitNumber = exitNumber
+        }
+        s.cars = vehicles.map { v in
+            Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
+                           w: v.node.size.width, l: v.node.size.height,
+                           kind: v.kind, body: v.body, accent: v.accent)
+        }
+        s.coins = coins.map { c in
+            Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
+                            w: c.node.size.width, h: c.node.size.height, kind: 0)
+        }
+        s.ground = hazards.map { h in
+            let kind: Int
+            switch h.kind {
+            case .pothole: kind = 0
+            case .crack: kind = 1
+            case .ramp: kind = 2
+            }
+            return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
+                                   w: h.node.size.width, h: h.node.size.height, kind: kind)
+        }
+        return s
+    }
+
+    /// Devuelve y reinicia la sacudida pendiente (0 si no hubo).
+    func consumeShake() -> CGFloat {
+        let k = shakeKick
+        shakeKick = 0
+        return k
+    }
 }

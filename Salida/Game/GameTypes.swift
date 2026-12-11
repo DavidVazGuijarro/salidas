@@ -58,6 +58,9 @@ final class Vehicle {
     var passed = false
     var hit = false
     var minGap: CGFloat = .greatestFiniteMagnitude
+    /// Colores de la carrocería (los usa la vista 3D).
+    var body = RGB(0.5, 0.5, 0.5)
+    var accent = RGB(0.1, 0.1, 0.1)
 
     init(node: SKSpriteNode, kind: VehicleKind, laneIndex: Int) {
         self.node = node

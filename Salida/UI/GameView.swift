@@ -9,6 +9,7 @@ struct GameView: View {
     @StateObject private var session: GameSession
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focused: Bool
+    @AppStorage("salida.view3d") private var view3D = true
 
     init(mode: GameMode, store: GameStore, onExit: @escaping () -> Void, onRetry: @escaping () -> Void) {
         self.mode = mode
@@ -19,8 +20,13 @@ struct GameView: View {
 
     var body: some View {
         ZStack {
-            SpriteView(scene: session.scene, isPaused: session.paused)
-                .ignoresSafeArea()
+            if view3D {
+                Game3DView(session: session)
+                    .ignoresSafeArea()
+            } else {
+                SpriteView(scene: session.scene, isPaused: session.paused)
+                    .ignoresSafeArea()
+            }
 
             hud
                 .allowsHitTesting(false)
