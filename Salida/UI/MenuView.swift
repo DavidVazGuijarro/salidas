@@ -43,6 +43,9 @@ struct MenuView: View {
                 }
                 .frame(maxWidth: 440)
 
+                MissionsCard(missions: store.data.missions ?? [])
+                    .frame(maxWidth: 440)
+
                 HStack(spacing: 14) {
                     IconToggle(
                         onIcon: "view.3d",
@@ -70,6 +73,7 @@ struct MenuView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
+        .onAppear { store.refreshMissions() }
     }
 
     private var titleSign: some View {
@@ -97,5 +101,54 @@ struct MenuView: View {
                 .padding(5)
         )
         .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
+    }
+}
+
+
+private struct MissionsCard: View {
+    let missions: [Mission]
+
+    var body: some View {
+        if !missions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Misiones de hoy")
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(2)
+                    .textCase(.uppercase)
+                    .foregroundStyle(.white.opacity(0.6))
+
+                ForEach(missions) { mission in
+                    HStack(spacing: 10) {
+                        Image(systemName: mission.done ? "checkmark.circle.fill" : mission.kind.symbol)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(mission.done ? Theme.sign.shade(1.7).color : Color.white.opacity(0.75))
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(mission.kind.title(mission.target))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white.opacity(mission.done ? 0.5 : 0.95))
+                                .lineLimit(1)
+                            Capsule()
+                                .fill(.white.opacity(0.14))
+                                .frame(height: 4)
+                                .overlay(alignment: .leading) {
+                                    GeometryReader { geo in
+                                        Capsule()
+                                            .fill(mission.done ? Theme.sign.shade(1.7).color : Theme.amber.color)
+                                            .frame(width: geo.size.width * mission.fraction)
+                                    }
+                                }
+                        }
+                        Text("+\(mission.reward)")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.amber.color)
+                    }
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.panel.color))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
+        }
     }
 }

@@ -1,6 +1,64 @@
 import Foundation
 import SwiftUI
 
+enum MissionKind: String, Codable, CaseIterable {
+    case exits, nearMisses, coins, score, meters
+
+    func title(_ target: Int) -> String {
+        switch self {
+        case .exits: return "Toma \(target) salidas"
+        case .nearMisses: return "Haz \(target) cuasi-choques"
+        case .coins: return "Gana \(target) monedas"
+        case .score: return "Consigue \(target) puntos en una partida"
+        case .meters: return "Recorre \(target) m"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .exits: return "arrow.up.right"
+        case .nearMisses: return "bolt.fill"
+        case .coins: return "eurosign.circle.fill"
+        case .score: return "star.fill"
+        case .meters: return "road.lanes"
+        }
+    }
+
+    /// Objetivos por dificultad (fácil, media, difícil).
+    var targets: [Int] {
+        switch self {
+        case .exits: return [3, 5, 8]
+        case .nearMisses: return [10, 20, 35]
+        case .coins: return [40, 80, 140]
+        case .score: return [3000, 6000, 10000]
+        case .meters: return [1500, 3000, 5000]
+        }
+    }
+}
+
+struct Mission: Codable, Identifiable, Equatable {
+    var kind: MissionKind
+    var target: Int
+    var reward: Int
+    var progress = 0
+    var done = false
+    var id: String { kind.rawValue }
+
+    var fraction: Double { min(1, Double(progress) / Double(max(1, target))) }
+
+    /// Tres misiones por día, siempre las mismas para el mismo día.
+    static func generate(day: Int) -> [Mission] {
+        var g = SplitMix64(seed: UInt64(day) &* 0x9E37_79B9_7F4A_7C15 &+ 7)
+        var kinds = MissionKind.allCases
+        kinds.shuffle(using: &g)
+        let rewards = [80, 140, 220]
+        return kinds.prefix(3).map { kind in
+            let tier = min(2, Int(Double.random(in: 0..<3, using: &g)))
+            return Mission(kind: kind, target: kind.targets[tier], reward: rewards[tier])
+        }
+    }
+}
+
 struct SaveData: Codable {
     var best = 0
     var coins = 0
@@ -13,6 +71,9 @@ struct SaveData: Codable {
     var runs = 0
     var exits = 0
     var nearMisses = 0
+    // Opcionales: las partidas guardadas antes de las misiones siguen cargando.
+    var missionDay: Int?
+    var missions: [Mission]?
 }
 
 /// Progreso del jugador. Se guarda en UserDefaults, sin cuentas ni servidor.
@@ -27,6 +88,22 @@ final class GameStore: ObservableObject {
             data = saved
         } else {
             data = SaveData()
+        }
+        let today = DailyRoute.dayKey()
+        if data.missionDay != today {
+            data.missionDay = today
+            data.missions = Mission.generate(day: today)
+            persist()
+        }
+    }
+
+    /// Renueva las misiones si ha cambiado el día (por ejemplo, con la app abierta).
+    func refreshMissions() {
+        let today = DailyRoute.dayKey()
+        guard data.missionDay != today else { return }
+        update {
+            $0.missionDay = today
+            $0.missions = Mission.generate(day: today)
         }
     }
 
@@ -76,7 +153,10 @@ final class GameStore: ObservableObject {
 
     /// Aplica el resultado de una partida y marca si es récord.
     func commit(_ result: inout RunResult) {
+        refreshMissions()
         var isRecord = false
+        var bonus = 0
+        var doneTitles: [String] = []
         let today = DailyRoute.dayKey()
         let score = result.score
         let mode = result.mode
@@ -85,6 +165,25 @@ final class GameStore: ObservableObject {
             d.exits += result.exits
             d.nearMisses += result.nearMisses
             d.coins += result.coins
+
+            var list = d.missions ?? []
+            for i in list.indices where !list[i].done {
+                switch list[i].kind {
+                case .exits: list[i].progress += result.exits
+                case .nearMisses: list[i].progress += result.nearMisses
+                case .coins: list[i].progress += result.coins
+                case .meters: list[i].progress += result.meters
+                case .score: list[i].progress = max(list[i].progress, result.score)
+                }
+                if list[i].progress >= list[i].target {
+                    list[i].done = true
+                    d.coins += list[i].reward
+                    bonus += list[i].reward
+                    doneTitles.append(list[i].kind.title(list[i].target))
+                }
+            }
+            d.missions = list
+
             switch mode {
             case .daily:
                 if d.dailyKey != today {
@@ -103,5 +202,7 @@ final class GameStore: ObservableObject {
             }
         }
         result.newBest = isRecord
+        result.missionBonus = bonus
+        result.missionsDone = doneTitles
     }
 }

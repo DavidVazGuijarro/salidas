@@ -282,6 +282,23 @@ private struct ResultOverlay: View {
                 }
                 .padding(.vertical, 6)
 
+                if result.missionBonus > 0 {
+                    VStack(spacing: 4) {
+                        ForEach(result.missionsDone, id: \.self) { title in
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                Text(title)
+                                    .lineLimit(1)
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                        }
+                        Text("Misión completada: +\(result.missionBonus) monedas")
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Theme.amber.color)
+                    }
+                }
+
                 PillButton(title: "Otra vez", icon: "arrow.counterclockwise") { onRetry() }
                 PillButton(title: "Menú", icon: "house.fill", style: .secondary) { onExit() }
             }
