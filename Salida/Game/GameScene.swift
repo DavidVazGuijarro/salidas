@@ -992,6 +992,15 @@ final class GameScene: SKScene {
                 }
             }
 
+            // Solo se premia esquivar: hay que moverse o saltar al acercarse al coche.
+            if !v.passed && vp.y > p.y - ps.height / 2 && vp.y - p.y < laneW * 7 {
+                if v.watchLane < 0 {
+                    v.watchLane = targetLane
+                } else if targetLane != v.watchLane {
+                    v.moved = true
+                }
+            }
+
             if !v.passed && vp.y + vs.height / 2 < p.y - ps.height / 2 {
                 v.passed = true
                 handlePass(v)
@@ -1009,18 +1018,20 @@ final class GameScene: SKScene {
     /// Adelantar siempre da puntos; esquivar da más cuanto más cerca, pero incluso
     /// pasar a dos carriles de distancia suma ("Esquive") y mantiene el combo.
     private func handlePass(_ v: Vehicle) {
-        score += 20
+        if airborne && airBig && v.minGap < 0 { flightCars += 1 }
         if v.jumped {
-            score += 60
+            score += 80
             combo += 1
             comboTimer = 4
             emit(.combo(combo, 1))
-            floatText("¡Salto! +60", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+            floatText("¡Salto! +80", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
                       color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 22)
             engine?.play(.coin)
             return
         }
-        if airborne && airBig && v.minGap < 0 { flightCars += 1 }
+        // Pasar de largo sin esquivar (misma posición, carril de al lado) no da puntos.
+        guard v.moved else { return }
+        score += 20
         guard !v.hit, v.minGap > -carW * 0.2 else { return }
 
         let gap = v.minGap

@@ -69,6 +69,9 @@ final class Vehicle {
     var emergency = false
     /// Se ha saltado por encima de este coche.
     var jumped = false
+    /// Carril del jugador al acercarse y si se ha movido para esquivarlo.
+    var watchLane = -1
+    var moved = false
 
     init(node: SKSpriteNode, kind: VehicleKind, laneIndex: Int) {
         self.node = node
