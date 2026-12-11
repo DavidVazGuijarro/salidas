@@ -441,14 +441,14 @@ final class Renderer3D: ObservableObject {
         scene.fogEndDistance = baseFogEnd * (0.65 + 0.35 * day)
         ambientNode.light?.intensity = baseAmbient * (0.22 + 0.78 * day)
         sunNode.light?.intensity = baseSun * day
-        headlight.light = day < 0.4 ? headSpot : nil
+        headSpot.intensity = (day < 0.4 || weatherNow == .night) ? 2200 : 0
         skyRoot.opacity = day
     }
 
     private func applyWeather(_ s: Snapshot3D) {
         rainNode?.removeFromParentNode()
         rainNode = nil
-        headlight.light = nil
+        headSpot.intensity = 0
 
         let sky: RGB
         var fogStart: CGFloat = 30
@@ -481,7 +481,7 @@ final class Renderer3D: ObservableObject {
         case .night:
             sky = RGB(0.02, 0.03, 0.08)
             fogStart = 10; fogEnd = 46; ambient = 150; sun = 0
-            headlight.light = headSpot
+            headSpot.intensity = 2200
         case .fog:
             sky = RGB(0.78, 0.80, 0.83)
             fogStart = 5; fogEnd = 30
@@ -716,6 +716,7 @@ final class Renderer3D: ObservableObject {
         node.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
         headlight = SCNNode()
         headlight.position = v3(0, 1.6, -l / 2)
+        headlight.light = headSpot   // siempre enganchada: cambiar el número de luces en caliente rompe Metal
         node.addChildNode(headlight)
         buildPlayerFx(node, w: w, l: l)
 
