@@ -33,18 +33,67 @@ enum TextureFactory {
         ctx.fillPath()
     }
 
+
+    private static func gradientFill(_ ctx: CGContext, _ rect: CGRect, _ radius: CGFloat,
+                                     _ colors: [CGColor], vertical: Bool = false) {
+        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: nil) else { return }
+        let r = min(radius, min(rect.width, rect.height) / 2)
+        ctx.saveGState()
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+        ctx.clip()
+        let start = vertical ? CGPoint(x: rect.midX, y: rect.minY) : CGPoint(x: rect.minX, y: rect.midY)
+        let end = vertical ? CGPoint(x: rect.midX, y: rect.maxY) : CGPoint(x: rect.maxX, y: rect.midY)
+        ctx.drawLinearGradient(g, start: start, end: end, options: [])
+        ctx.restoreGState()
+    }
+
+    private static func glowSpot(_ ctx: CGContext, center: CGPoint, radius: CGFloat, color: CGColor) {
+        let clear = color.copy(alpha: 0) ?? color
+        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [color, clear] as CFArray, locations: [0, 1]) else { return }
+        ctx.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+    }
+
+    /// Contorno irregular determinista (bordes de baches, follaje).
+    private static func blobPath(center: CGPoint, rx: CGFloat, ry: CGFloat, seed: CGFloat, amp: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let steps = 28
+        for i in 0..<steps {
+            let a = CGFloat(i) / CGFloat(steps) * 2 * .pi
+            let wob = 1 + amp * sin(a * 3 + seed) + amp * 0.55 * sin(a * 5 + seed * 2.1)
+            let pt = CGPoint(x: center.x + cos(a) * rx * wob, y: center.y + sin(a) * ry * wob)
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private static func starPath(center: CGPoint, outer: CGFloat, inner: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        for i in 0..<10 {
+            let r = i % 2 == 0 ? outer : inner
+            let a = CGFloat.pi / 2 + CGFloat(i) * .pi / 5
+            let pt = CGPoint(x: center.x + cos(a) * r, y: center.y + sin(a) * r)
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
     // MARK: Vehículos (vista cenital, morro hacia arriba)
 
     static func vehicleImage(size: CGSize, body: RGB, accent: RGB, kind: VehicleKind) -> CGImage? {
         render(size: size) { ctx in
             let W = size.width
             let H = size.height
-            let glass = CGColor(red: 0.10, green: 0.15, blue: 0.21, alpha: 1)
-            let tire = CGColor(gray: 0.05, alpha: 1)
+            let glassTop = CGColor(red: 0.26, green: 0.38, blue: 0.50, alpha: 1)
+            let glassBot = CGColor(red: 0.04, green: 0.07, blue: 0.11, alpha: 1)
+            let tire = CGColor(gray: 0.04, alpha: 1)
+            let hub = CGColor(gray: 0.34, alpha: 1)
+            let bodyShades = [body.shade(0.74).cg, body.shade(1.18).cg, body.shade(0.74).cg]
 
             // Sombra
-            fill(ctx, CGRect(x: W * 0.03, y: 0, width: W * 0.94, height: H * 0.985), W * 0.26,
-                 CGColor(gray: 0, alpha: 0.28))
+            fill(ctx, CGRect(x: W * 0.02, y: 0, width: W * 0.96, height: H * 0.99), W * 0.26,
+                 CGColor(gray: 0, alpha: 0.30))
 
             // Ruedas
             let wheelYs: [CGFloat]
@@ -58,42 +107,87 @@ enum TextureFactory {
             for y in wheelYs {
                 fill(ctx, CGRect(x: 0, y: y, width: ww, height: wh), ww * 0.4, tire)
                 fill(ctx, CGRect(x: W - ww, y: y, width: ww, height: wh), ww * 0.4, tire)
+                fill(ctx, CGRect(x: 0, y: y + wh * 0.3, width: ww * 0.5, height: wh * 0.4), ww * 0.2, hub)
+                fill(ctx, CGRect(x: W - ww * 0.5, y: y + wh * 0.3, width: ww * 0.5, height: wh * 0.4), ww * 0.2, hub)
             }
 
             switch kind {
             case .car:
-                fill(ctx, CGRect(x: W * 0.07, y: H * 0.015, width: W * 0.86, height: H * 0.97), W * 0.24, body.cg)
-                fill(ctx, CGRect(x: W * 0.43, y: H * 0.67, width: W * 0.14, height: H * 0.30), 1, accent.cg)
-                fill(ctx, CGRect(x: W * 0.43, y: H * 0.02, width: W * 0.14, height: H * 0.235), 1, accent.cg)
-                fill(ctx, CGRect(x: W * 0.15, y: H * 0.30, width: W * 0.70, height: H * 0.30), W * 0.14, body.shade(1.14).cg)
-                fill(ctx, CGRect(x: W * 0.17, y: H * 0.575, width: W * 0.66, height: H * 0.10), W * 0.08, glass)
-                fill(ctx, CGRect(x: W * 0.19, y: H * 0.235, width: W * 0.62, height: H * 0.07), W * 0.06, glass)
+                let bodyRect = CGRect(x: W * 0.07, y: H * 0.015, width: W * 0.86, height: H * 0.97)
+                gradientFill(ctx, bodyRect, W * 0.24, bodyShades)
+                // Franjas capó y maletero
+                fill(ctx, CGRect(x: W * 0.44, y: H * 0.68, width: W * 0.12, height: H * 0.29), 1, accent.cg.copy(alpha: 0.92) ?? accent.cg)
+                fill(ctx, CGRect(x: W * 0.44, y: H * 0.02, width: W * 0.12, height: H * 0.23), 1, accent.cg.copy(alpha: 0.92) ?? accent.cg)
+                // Costuras del capó
+                fill(ctx, CGRect(x: W * 0.27, y: H * 0.70, width: max(1, W * 0.012), height: H * 0.24), 1, CGColor(gray: 0, alpha: 0.16))
+                fill(ctx, CGRect(x: W * 0.72, y: H * 0.70, width: max(1, W * 0.012), height: H * 0.24), 1, CGColor(gray: 0, alpha: 0.16))
+                // Cabina: cristal y techo
+                gradientFill(ctx, CGRect(x: W * 0.13, y: H * 0.235, width: W * 0.74, height: H * 0.455), W * 0.17,
+                             [glassBot, glassTop], vertical: true)
+                gradientFill(ctx, CGRect(x: W * 0.20, y: H * 0.315, width: W * 0.60, height: H * 0.285), W * 0.12,
+                             [body.shade(0.92).cg, body.shade(1.24).cg, body.shade(0.92).cg])
+                // Reflejo del parabrisas
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.20))
+                ctx.setLineWidth(max(1, W * 0.035))
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: W * 0.24, y: H * 0.615))
+                ctx.addLine(to: CGPoint(x: W * 0.42, y: H * 0.675))
+                ctx.strokePath()
+                // Espejos
+                fill(ctx, CGRect(x: W * 0.01, y: H * 0.60, width: W * 0.09, height: H * 0.04), W * 0.03, body.shade(0.8).cg)
+                fill(ctx, CGRect(x: W * 0.90, y: H * 0.60, width: W * 0.09, height: H * 0.04), W * 0.03, body.shade(0.8).cg)
+                // Brillo del contorno
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.20))
+                ctx.setLineWidth(1)
+                ctx.addPath(CGPath(roundedRect: bodyRect.insetBy(dx: 0.6, dy: 0.6), cornerWidth: W * 0.24, cornerHeight: W * 0.24, transform: nil))
+                ctx.strokePath()
 
             case .van, .truck:
                 let cabFraction: CGFloat = kind == .van ? 0.27 : 0.22
                 let cabBottom = H * (1 - cabFraction)
-                fill(ctx, CGRect(x: W * 0.07, y: H * 0.01, width: W * 0.86, height: H * 0.98), W * 0.20, body.cg)
-                fill(ctx, CGRect(x: W * 0.16, y: cabBottom + H * cabFraction * 0.30,
-                                 width: W * 0.68, height: H * cabFraction * 0.36), W * 0.08, glass)
-                let box: RGB = kind == .truck ? RGB(0.86, 0.87, 0.89) : body.shade(1.12)
-                fill(ctx, CGRect(x: W * 0.10, y: H * 0.025, width: W * 0.80, height: cabBottom - H * 0.035),
-                     W * 0.10, box.cg)
+                let bodyRect = CGRect(x: W * 0.07, y: H * 0.01, width: W * 0.86, height: H * 0.98)
+                gradientFill(ctx, bodyRect, W * 0.20, bodyShades)
+                // Parabrisas
+                gradientFill(ctx, CGRect(x: W * 0.15, y: cabBottom + H * cabFraction * 0.26,
+                                         width: W * 0.70, height: H * cabFraction * 0.44), W * 0.09,
+                             [glassBot, glassTop], vertical: true)
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.20))
+                ctx.setLineWidth(max(1, W * 0.03))
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: W * 0.22, y: cabBottom + H * cabFraction * 0.46))
+                ctx.addLine(to: CGPoint(x: W * 0.38, y: cabBottom + H * cabFraction * 0.62))
+                ctx.strokePath()
+                // Caja de carga
+                let box: RGB = kind == .truck ? RGB(0.88, 0.89, 0.91) : body.shade(1.10)
+                gradientFill(ctx, CGRect(x: W * 0.10, y: H * 0.025, width: W * 0.80, height: cabBottom - H * 0.035),
+                             W * 0.10, [box.shade(0.82).cg, box.shade(1.06).cg, box.shade(0.82).cg])
                 var y = H * 0.07
                 while y < cabBottom - H * 0.05 {
                     fill(ctx, CGRect(x: W * 0.12, y: y, width: W * 0.76, height: max(1, H * 0.006)), 1,
-                         CGColor(gray: 0, alpha: 0.10))
+                         CGColor(gray: 0, alpha: 0.13))
                     y += H * 0.07
                 }
                 fill(ctx, CGRect(x: W * 0.10, y: cabBottom * 0.5, width: W * 0.80, height: H * 0.035), 1, accent.cg)
+                // Espejos de cabina
+                fill(ctx, CGRect(x: W * 0.01, y: cabBottom + H * cabFraction * 0.30, width: W * 0.08, height: H * 0.035), W * 0.03, body.shade(0.8).cg)
+                fill(ctx, CGRect(x: W * 0.91, y: cabBottom + H * cabFraction * 0.30, width: W * 0.08, height: H * 0.035), W * 0.03, body.shade(0.8).cg)
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.18))
+                ctx.setLineWidth(1)
+                ctx.addPath(CGPath(roundedRect: bodyRect.insetBy(dx: 0.6, dy: 0.6), cornerWidth: W * 0.20, cornerHeight: W * 0.20, transform: nil))
+                ctx.strokePath()
             }
 
-            // Faros y pilotos
-            let headlight = CGColor(red: 1, green: 0.95, blue: 0.70, alpha: 1)
-            let taillight = CGColor(red: 0.92, green: 0.10, blue: 0.10, alpha: 1)
-            fill(ctx, CGRect(x: W * 0.12, y: H * 0.955, width: W * 0.20, height: H * 0.026), 2, headlight)
-            fill(ctx, CGRect(x: W * 0.68, y: H * 0.955, width: W * 0.20, height: H * 0.026), 2, headlight)
-            fill(ctx, CGRect(x: W * 0.12, y: H * 0.020, width: W * 0.20, height: H * 0.022), 2, taillight)
-            fill(ctx, CGRect(x: W * 0.68, y: H * 0.020, width: W * 0.20, height: H * 0.022), 2, taillight)
+            // Faros y pilotos con halo
+            let headlight = CGColor(red: 1, green: 0.96, blue: 0.74, alpha: 1)
+            let taillight = CGColor(red: 0.95, green: 0.10, blue: 0.10, alpha: 1)
+            glowSpot(ctx, center: CGPoint(x: W * 0.22, y: H * 0.968), radius: W * 0.22, color: CGColor(red: 1, green: 0.96, blue: 0.74, alpha: 0.45))
+            glowSpot(ctx, center: CGPoint(x: W * 0.78, y: H * 0.968), radius: W * 0.22, color: CGColor(red: 1, green: 0.96, blue: 0.74, alpha: 0.45))
+            glowSpot(ctx, center: CGPoint(x: W * 0.22, y: H * 0.032), radius: W * 0.20, color: CGColor(red: 1, green: 0.1, blue: 0.1, alpha: 0.40))
+            glowSpot(ctx, center: CGPoint(x: W * 0.78, y: H * 0.032), radius: W * 0.20, color: CGColor(red: 1, green: 0.1, blue: 0.1, alpha: 0.40))
+            fill(ctx, CGRect(x: W * 0.12, y: H * 0.952, width: W * 0.20, height: H * 0.028), 2, headlight)
+            fill(ctx, CGRect(x: W * 0.68, y: H * 0.952, width: W * 0.20, height: H * 0.028), 2, headlight)
+            fill(ctx, CGRect(x: W * 0.12, y: H * 0.018, width: W * 0.20, height: H * 0.024), 2, taillight)
+            fill(ctx, CGRect(x: W * 0.68, y: H * 0.018, width: W * 0.20, height: H * 0.024), 2, taillight)
         }
     }
 
@@ -101,14 +195,58 @@ enum TextureFactory {
 
     static func treeImage(color: RGB) -> CGImage? {
         render(size: CGSize(width: 64, height: 64)) { ctx in
-            ctx.setFillColor(CGColor(gray: 0, alpha: 0.22))
-            ctx.fillEllipse(in: CGRect(x: 8, y: 2, width: 54, height: 54))
-            ctx.setFillColor(color.shade(0.78).cg)
-            ctx.fillEllipse(in: CGRect(x: 4, y: 6, width: 54, height: 54))
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.24))
+            ctx.addPath(blobPath(center: CGPoint(x: 36, y: 28), rx: 27, ry: 26, seed: 1.3, amp: 0.07))
+            ctx.fillPath()
+            ctx.setFillColor(color.shade(0.66).cg)
+            ctx.addPath(blobPath(center: CGPoint(x: 31, y: 34), rx: 27, ry: 27, seed: 0.4, amp: 0.10))
+            ctx.fillPath()
+            ctx.setFillColor(color.shade(0.88).cg)
+            ctx.addPath(blobPath(center: CGPoint(x: 30, y: 36), rx: 21, ry: 21, seed: 2.2, amp: 0.12))
+            ctx.fillPath()
             ctx.setFillColor(color.cg)
-            ctx.fillEllipse(in: CGRect(x: 10, y: 14, width: 38, height: 38))
-            ctx.setFillColor(color.shade(1.28).cg)
-            ctx.fillEllipse(in: CGRect(x: 18, y: 24, width: 18, height: 18))
+            ctx.addPath(blobPath(center: CGPoint(x: 28, y: 39), rx: 14, ry: 14, seed: 3.1, amp: 0.14))
+            ctx.fillPath()
+            ctx.setFillColor(color.shade(1.32).cg)
+            ctx.addPath(blobPath(center: CGPoint(x: 24, y: 43), rx: 6, ry: 5.5, seed: 4.0, amp: 0.15))
+            ctx.fillPath()
+        }
+    }
+
+    /// Mosaico de asfalto con granulado y huellas de neumático por carril.
+    /// Tiene la altura de la pantalla y enlaza consigo mismo en vertical.
+    static func asphaltImage(size: CGSize, laneW: CGFloat, lanes: Int, base: RGB, seed: UInt64) -> CGImage? {
+        render(size: size, scale: 1) { ctx in
+            ctx.setShouldAntialias(false)
+            var g = SplitMix64(seed: seed)
+            // Huellas de rueda
+            for lane in 0..<lanes {
+                let cx = laneW * (CGFloat(lane) + 0.5)
+                for off in [-0.24, 0.24] {
+                    ctx.setFillColor(CGColor(gray: 0, alpha: 0.07))
+                    ctx.fill(CGRect(x: cx + CGFloat(off) * laneW - laneW * 0.07, y: 0, width: laneW * 0.14, height: size.height))
+                }
+            }
+            // Granulado
+            let count = Int(size.width * size.height / 55)
+            for _ in 0..<count {
+                let x = CGFloat(Double.random(in: 0..<1, using: &g)) * size.width
+                let y = CGFloat(Double.random(in: 0..<1, using: &g)) * size.height
+                let light = Double.random(in: 0..<1, using: &g) < 0.45
+                let a = 0.05 + Double.random(in: 0..<1, using: &g) * 0.10
+                let d = 1 + CGFloat(Int(Double.random(in: 0..<1, using: &g) * 2.2))
+                ctx.setFillColor(light ? CGColor(gray: 1, alpha: a) : CGColor(gray: 0, alpha: a * 1.4))
+                ctx.fill(CGRect(x: x, y: y, width: d, height: d))
+            }
+            // Parches y juntas de asfalto
+            for _ in 0..<6 {
+                let w = laneW * CGFloat(0.4 + Double.random(in: 0..<1, using: &g) * 0.9)
+                let h = size.height * CGFloat(0.02 + Double.random(in: 0..<1, using: &g) * 0.04)
+                let x = CGFloat(Double.random(in: 0..<1, using: &g)) * (size.width - w)
+                let y = CGFloat(Double.random(in: 0..<1, using: &g)) * (size.height - h)
+                ctx.setFillColor(CGColor(gray: Double.random(in: 0..<1, using: &g) < 0.5 ? 0 : 1, alpha: 0.035))
+                ctx.fill(CGRect(x: x, y: y, width: w, height: h))
+            }
         }
     }
 
@@ -159,14 +297,34 @@ enum TextureFactory {
 
     static func potholeImage() -> CGImage? {
         render(size: CGSize(width: 64, height: 48)) { ctx in
-            ctx.setFillColor(CGColor(gray: 0.32, alpha: 1))
-            ctx.fillEllipse(in: CGRect(x: 2, y: 3, width: 60, height: 42))
-            ctx.setFillColor(CGColor(gray: 0.10, alpha: 1))
-            ctx.fillEllipse(in: CGRect(x: 7, y: 8, width: 50, height: 32))
-            ctx.setFillColor(CGColor(gray: 0.03, alpha: 1))
-            ctx.fillEllipse(in: CGRect(x: 12, y: 10, width: 38, height: 22))
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.10))
-            ctx.fillEllipse(in: CGRect(x: 16, y: 24, width: 14, height: 5))
+            let c = CGPoint(x: 32, y: 24)
+            // Halo de asfalto agrietado
+            ctx.setFillColor(CGColor(gray: 0.05, alpha: 0.35))
+            ctx.addPath(blobPath(center: CGPoint(x: 32, y: 22), rx: 31, ry: 21, seed: 0.7, amp: 0.07))
+            ctx.fillPath()
+            // Borde de gravilla clara
+            ctx.setFillColor(CGColor(gray: 0.46, alpha: 1))
+            ctx.addPath(blobPath(center: c, rx: 28, ry: 19, seed: 1.9, amp: 0.09))
+            ctx.fillPath()
+            // Pared interior
+            ctx.setFillColor(CGColor(gray: 0.20, alpha: 1))
+            ctx.addPath(blobPath(center: CGPoint(x: 32, y: 24.5), rx: 24, ry: 15.5, seed: 2.6, amp: 0.10))
+            ctx.fillPath()
+            // Fondo oscuro
+            ctx.setFillColor(CGColor(gray: 0.04, alpha: 1))
+            ctx.addPath(blobPath(center: CGPoint(x: 33, y: 26), rx: 18, ry: 10.5, seed: 3.4, amp: 0.12))
+            ctx.fillPath()
+            // Labio inferior iluminado
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.18))
+            ctx.setLineWidth(2)
+            ctx.setLineCap(.round)
+            ctx.addArc(center: CGPoint(x: 32, y: 25), radius: 20, startAngle: .pi * 1.12, endAngle: .pi * 1.88, clockwise: false)
+            ctx.strokePath()
+            // Piedrecillas sueltas
+            ctx.setFillColor(CGColor(gray: 0.55, alpha: 0.9))
+            for p in [CGPoint(x: 7, y: 14), CGPoint(x: 55, y: 33), CGPoint(x: 50, y: 8), CGPoint(x: 12, y: 36)] {
+                ctx.fillEllipse(in: CGRect(x: p.x, y: p.y, width: 3.2, height: 2.6))
+            }
         }
     }
 
@@ -194,15 +352,37 @@ enum TextureFactory {
 
     static func rampImage() -> CGImage? {
         render(size: CGSize(width: 64, height: 80)) { ctx in
-            fill(ctx, CGRect(x: 6, y: 2, width: 56, height: 74), 8, CGColor(gray: 0, alpha: 0.3))
-            fill(ctx, CGRect(x: 2, y: 6, width: 56, height: 72), 8, CGColor(red: 0.45, green: 0.47, blue: 0.52, alpha: 1))
-            fill(ctx, CGRect(x: 8, y: 12, width: 44, height: 56), 5, CGColor(red: 0.60, green: 0.62, blue: 0.68, alpha: 1))
+            // Sombra y laterales
+            fill(ctx, CGRect(x: 6, y: 1, width: 56, height: 74), 8, CGColor(gray: 0, alpha: 0.34))
+            fill(ctx, CGRect(x: 2, y: 5, width: 56, height: 72), 8, CGColor(red: 0.20, green: 0.21, blue: 0.25, alpha: 1))
+            // Superficie inclinada: oscura abajo (suelo), clara arriba (borde alto)
+            gradientFill(ctx, CGRect(x: 6, y: 9, width: 48, height: 64), 5,
+                         [CGColor(red: 0.36, green: 0.38, blue: 0.43, alpha: 1),
+                          CGColor(red: 0.78, green: 0.80, blue: 0.85, alpha: 1)], vertical: true)
+            // Raíles laterales amarillos
+            fill(ctx, CGRect(x: 2, y: 8, width: 5, height: 66), 2, CGColor(red: 1.0, green: 0.78, blue: 0.10, alpha: 1))
+            fill(ctx, CGRect(x: 53, y: 8, width: 5, height: 66), 2, CGColor(red: 1.0, green: 0.78, blue: 0.10, alpha: 1))
 
-            // Franja de aviso en el borde de salida
+            // Chevrones de impulso
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.setLineWidth(4.5)
+            for (i, y) in [16.0, 28.0, 40.0].enumerated() {
+                ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.45 + 0.18 * CGFloat(i)))
+                ctx.move(to: CGPoint(x: 19, y: y))
+                ctx.addLine(to: CGPoint(x: 30, y: y + 9))
+                ctx.addLine(to: CGPoint(x: 41, y: y))
+                ctx.strokePath()
+            }
+
+            // Franja de aviso en el borde alto
             ctx.saveGState()
-            ctx.clip(to: CGRect(x: 2, y: 62, width: 56, height: 16))
+            ctx.clip(to: CGRect(x: 2, y: 62, width: 56, height: 15))
+            ctx.setFillColor(CGColor(gray: 0.08, alpha: 1))
+            ctx.fill(CGRect(x: 2, y: 62, width: 56, height: 15))
             ctx.setStrokeColor(CGColor(red: 1.0, green: 0.80, blue: 0.10, alpha: 1))
             ctx.setLineWidth(7)
+            ctx.setLineCap(.butt)
             var x: CGFloat = -20
             while x < 80 {
                 ctx.move(to: CGPoint(x: x, y: 60))
@@ -212,34 +392,41 @@ enum TextureFactory {
             }
             ctx.restoreGState()
 
-            // Flecha hacia delante
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.85))
-            ctx.move(to: CGPoint(x: 30, y: 54))
-            ctx.addLine(to: CGPoint(x: 42, y: 38))
-            ctx.addLine(to: CGPoint(x: 34, y: 38))
-            ctx.addLine(to: CGPoint(x: 34, y: 20))
-            ctx.addLine(to: CGPoint(x: 26, y: 20))
-            ctx.addLine(to: CGPoint(x: 26, y: 38))
-            ctx.addLine(to: CGPoint(x: 18, y: 38))
-            ctx.closePath()
-            ctx.fillPath()
+            // Brillo del labio
+            fill(ctx, CGRect(x: 4, y: 60, width: 52, height: 2), 1, CGColor(gray: 1, alpha: 0.5))
         }
     }
 
     static func coinImage() -> CGImage? {
         render(size: CGSize(width: 48, height: 48)) { ctx in
-            let rim = CGColor(red: 0.85, green: 0.58, blue: 0.08, alpha: 1)
-            ctx.setFillColor(CGColor(gray: 0, alpha: 0.25))
+            let c = CGPoint(x: 23, y: 25)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.28))
             ctx.fillEllipse(in: CGRect(x: 6, y: 2, width: 40, height: 40))
-            ctx.setFillColor(rim)
+            glowSpot(ctx, center: c, radius: 24, color: CGColor(red: 1, green: 0.85, blue: 0.3, alpha: 0.30))
+
+            // Canto y cara con degradado
+            ctx.setFillColor(CGColor(red: 0.62, green: 0.38, blue: 0.04, alpha: 1))
             ctx.fillEllipse(in: CGRect(x: 3, y: 5, width: 40, height: 40))
-            ctx.setFillColor(CGColor(red: 1.0, green: 0.80, blue: 0.20, alpha: 1))
-            ctx.fillEllipse(in: CGRect(x: 6, y: 8, width: 34, height: 34))
-            ctx.setStrokeColor(rim)
-            ctx.setLineWidth(3)
-            ctx.strokeEllipse(in: CGRect(x: 12, y: 14, width: 22, height: 22))
+            ctx.saveGState()
+            ctx.addEllipse(in: CGRect(x: 5, y: 7, width: 36, height: 36))
+            ctx.clip()
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [CGColor(red: 1.0, green: 0.93, blue: 0.50, alpha: 1),
+                                           CGColor(red: 0.96, green: 0.68, blue: 0.10, alpha: 1)] as CFArray,
+                                  locations: [0, 1]) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: 8, y: 42), end: CGPoint(x: 38, y: 8), options: [])
+            }
+            ctx.restoreGState()
+
+            // Anillo y estrella grabada
+            ctx.setStrokeColor(CGColor(red: 0.80, green: 0.52, blue: 0.06, alpha: 1))
+            ctx.setLineWidth(2)
+            ctx.strokeEllipse(in: CGRect(x: 9, y: 11, width: 28, height: 28))
+            ctx.setFillColor(CGColor(red: 0.84, green: 0.56, blue: 0.07, alpha: 1))
+            ctx.addPath(starPath(center: c, outer: 8.5, inner: 3.6))
+            ctx.fillPath()
             ctx.setFillColor(CGColor(gray: 1, alpha: 0.55))
-            ctx.fillEllipse(in: CGRect(x: 11, y: 28, width: 8, height: 8))
+            ctx.fillEllipse(in: CGRect(x: 10, y: 31, width: 7, height: 6))
         }
     }
 

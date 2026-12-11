@@ -50,6 +50,9 @@ final class GameScene: SKScene {
     private let vehiclesNode = SKNode()
     private var bgNode = SKNode()
     private var dashContainer = SKNode()
+    private var roadTexContainer = SKNode()
+    private var roadTexTile: CGFloat = 1
+    private var exhaust: SKEmitterNode?
     private var decoContainer = SKNode()
     private var weatherNode: SKNode?
     private var beamNode: SKSpriteNode?
@@ -109,8 +112,6 @@ final class GameScene: SKScene {
     private var vehicles: [Vehicle] = []
     private var coins: [Coin] = []
     private var hazards: [Hazard] = []
-    private var hazardProgress: CGFloat = 0
-    private var hazardThreshold: CGFloat = 700
     private var sinceRamp = 0.0
     private var shadow: SKShapeNode!
     private var airborne = false
@@ -268,6 +269,24 @@ final class GameScene: SKScene {
         road.zPosition = 1
         bg.addChild(road)
 
+        // Granulado y huellas de neumático (mosaico que se desplaza con la carretera)
+        let tileSize = CGSize(width: (laneW * 4).rounded(), height: size.height.rounded())
+        let asphaltTex = texture("asphalt-\(stage % StageStyle.all.count)-\(Int(size.width))x\(Int(size.height))") {
+            TextureFactory.asphaltImage(size: tileSize, laneW: laneW, lanes: 4,
+                                        base: style.asphalt, seed: UInt64(77 + stage))
+        }
+        roadTexTile = tileSize.height
+        let tiles = SKNode()
+        tiles.zPosition = 1.5
+        for k in 0..<2 {
+            let t = SKSpriteNode(texture: asphaltTex, size: tileSize)
+            t.anchorPoint = .zero
+            t.position = CGPoint(x: roadLeft, y: CGFloat(k) * tileSize.height)
+            tiles.addChild(t)
+        }
+        bg.addChild(tiles)
+        roadTexContainer = tiles
+
         let shoulder = SKSpriteNode(color: style.asphalt.shade(1.45).sk, size: CGSize(width: laneW, height: size.height))
         shoulder.anchorPoint = .zero
         shoulder.position = CGPoint(x: roadLeft + laneW * 4, y: 0)
@@ -301,6 +320,21 @@ final class GameScene: SKScene {
                 d.anchorPoint = CGPoint(x: 0.5, y: 0)
                 d.position = CGPoint(x: roadLeft + laneW * CGFloat(sep), y: CGFloat(k) * dashPeriod)
                 dashes.addChild(d)
+            }
+        }
+
+        // Bordillos rojiblancos a ambos lados de la calzada
+        let curbW = 5 * unit
+        let curbColors = [SKColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1), SKColor(white: 0.95, alpha: 1)]
+        for k in 0..<dashRows {
+            for (i, col) in curbColors.enumerated() {
+                for left in [true, false] {
+                    let x = left ? roadLeft - lineW - curbW : roadLeft + laneW * 5 + lineW / 2
+                    let b = SKSpriteNode(color: col, size: CGSize(width: curbW, height: dashPeriod / 2))
+                    b.anchorPoint = .zero
+                    b.position = CGPoint(x: x, y: CGFloat(k) * dashPeriod + CGFloat(i) * dashPeriod / 2)
+                    dashes.addChild(b)
+                }
             }
         }
         bg.addChild(dashes)
@@ -361,6 +395,26 @@ final class GameScene: SKScene {
         sh.alpha = 0
         world.addChild(sh)
         shadow = sh
+
+        exhaust?.removeFromParent()
+        let ex = SKEmitterNode()
+        ex.particleTexture = texture("glow") { TextureFactory.glowImage() }
+        ex.particleBirthRate = 0
+        ex.particleLifetime = 0.22
+        ex.particleLifetimeRange = 0.08
+        ex.particleScale = 0.10
+        ex.particleScaleSpeed = 0.35
+        ex.particleAlpha = 0.20
+        ex.particleAlphaSpeed = -0.8
+        ex.particleColor = SKColor(white: 0.85, alpha: 1)
+        ex.particleColorBlendFactor = 1
+        ex.emissionAngle = -CGFloat.pi / 2
+        ex.particleSpeed = 0
+        ex.particlePositionRange = CGVector(dx: sz.width * 0.5, dy: 0)
+        ex.zPosition = 8
+        ex.targetNode = world
+        world.addChild(ex)
+        exhaust = ex
     }
 
     private func applyWeather() {
@@ -476,6 +530,7 @@ final class GameScene: SKScene {
 
     private func scrollWorld() {
         dashContainer.position.y = -(distance.truncatingRemainder(dividingBy: dashPeriod))
+        roadTexContainer.position.y = -(distance.truncatingRemainder(dividingBy: roadTexTile))
         decoContainer.position.y = -(distance.truncatingRemainder(dividingBy: decoPeriod))
     }
 
@@ -508,7 +563,8 @@ final class GameScene: SKScene {
         let rel = roadSpeed * closing * cdt
         for v in vehicles { v.node.position.y -= rel }
         updateCoins(rel)
-        hazardLogic(dt)
+        sinceRamp += dt
+        hazardLogic(rel)
 
         spawnLogic(rel, dt)
         exitLogic(cdt)
@@ -527,6 +583,9 @@ final class GameScene: SKScene {
         let l = Int(((player.position.x - roadLeft) / laneW).rounded(.down))
         currentLane = max(0, min(4, l))
         beamNode?.position = CGPoint(x: player.position.x, y: playerY + laneW * 2.4)
+        exhaust?.position = CGPoint(x: player.position.x, y: player.position.y - player.size.height * 0.5)
+        exhaust?.particleSpeed = roadSpeed * 0.85
+        exhaust?.particleBirthRate = airborne ? 0 : min(70, roadSpeed / unit / 9)
     }
 
     private func comboLogic(_ dt: Double) {
@@ -626,13 +685,20 @@ final class GameScene: SKScene {
             let y = size.height + sz.height / 2 + 20 * unit + jitter
             addVehicle(kind: kind, lane: lane, y: y)
         }
-        spawnCoins(in: free, baseY: size.height + laneW * 1.4 + 20 * unit)
+        let coinLane = spawnCoins(in: free, baseY: size.height + laneW * 1.4 + 20 * unit)
+
+        let hazardChance = min(0.55, 0.30 + 0.03 * Double(level))
+        if Double.random(in: 0..<1, using: &rng) < hazardChance {
+            let lanes = free.sorted().filter { $0 != coinLane }
+            spawnHazard(lanes: lanes, gap: gap)
+        }
     }
 
     private func addVehicle(kind: VehicleKind, lane: Int, y: CGFloat) {
         let idx = Int.random(in: 0..<CarCatalog.traffic.count, using: &rng)
         let colors = CarCatalog.traffic[idx]
         let sz = vehicleSize(kind)
+        clearUnder(lane: lane, y: y, halfHeight: sz.height / 2)
         let tex = texture("v-\(kind.rawValue)-\(idx)") {
             TextureFactory.vehicleImage(size: sz, body: colors.0, accent: colors.1, kind: kind)
         }
@@ -1003,24 +1069,14 @@ final class GameScene: SKScene {
         shake(0.5)
     }
 
-    private func hazardLogic(_ dt: Double) {
-        let cdt = CGFloat(dt)
-        sinceRamp += dt
-        if launch > 0.7 && rowGrace <= 0 {
-            hazardProgress += roadSpeed * cdt
-            if hazardProgress >= hazardThreshold {
-                hazardProgress = 0
-                let factor = max(0.55, 1 - 0.05 * CGFloat(min(stage, 9)))
-                hazardThreshold = CGFloat(Double.random(in: 520...980, using: &rng)) * unit * factor
-                spawnHazard()
-            }
-        }
-
+    /// Los obstáculos de suelo viajan con el tráfico y las monedas (mismo marco de
+    /// referencia) y se colocan al generar cada fila, así nunca se solapan entre sí.
+    private func hazardLogic(_ rel: CGFloat) {
         let p = player.position
         let ps = player.size
         var keep: [Hazard] = []
         for h in hazards {
-            h.node.position.y -= roadSpeed * cdt
+            h.node.position.y -= rel
             let hp = h.node.position
             let hs = h.node.size
             if !h.done,
@@ -1038,10 +1094,13 @@ final class GameScene: SKScene {
         hazards = keep
     }
 
-    private func spawnHazard() {
+    /// Coloca un obstáculo de suelo a mitad de camino entre dos filas, en un carril
+    /// libre que no sea el de las monedas de esta fila.
+    private func spawnHazard(lanes: [Int], gap: CGFloat) {
+        guard !lanes.isEmpty else { return }
         let roll = Double.random(in: 0..<1, using: &rng)
         let kind: HazardKind
-        if roll >= 0.82 && sinceRamp > 10 {
+        if roll >= 0.80 && sinceRamp > 10 {
             kind = .ramp
             sinceRamp = 0
         } else if roll < 0.55 {
@@ -1049,7 +1108,7 @@ final class GameScene: SKScene {
         } else {
             kind = .crack
         }
-        let lane = Int.random(in: 0...3, using: &rng)
+        let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
 
         let sz: CGSize
         let tex: SKTexture
@@ -1065,10 +1124,27 @@ final class GameScene: SKScene {
             tex = texture("ramp") { TextureFactory.rampImage() }
         }
         let node = SKSpriteNode(texture: tex, size: sz)
-        node.position = CGPoint(x: laneX(lane), y: size.height + sz.height)
+        node.position = CGPoint(x: laneX(lane), y: size.height + 20 * unit + gap * 0.5 + sz.height / 2)
         node.zPosition = 0.2
         vehiclesNode.addChild(node)
         hazards.append(Hazard(node: node, kind: kind, lane: lane))
+    }
+
+    /// Retira monedas y obstáculos de suelo que quedarían bajo un vehículo nuevo.
+    private func clearUnder(lane: Int, y: CGFloat, halfHeight: CGFloat) {
+        let margin = 10 * unit
+        for h in hazards where h.lane == lane {
+            if abs(h.node.position.y - y) < halfHeight + h.node.size.height / 2 + margin {
+                h.node.removeFromParent()
+            }
+        }
+        hazards.removeAll { $0.node.parent == nil }
+        for c in coins where c.lane == lane {
+            if abs(c.node.position.y - y) < halfHeight + c.node.size.height / 2 + margin {
+                c.node.removeFromParent()
+            }
+        }
+        coins.removeAll { $0.node.parent == nil && !$0.taken }
     }
 
     private func hit(_ h: Hazard) {
@@ -1103,9 +1179,10 @@ final class GameScene: SKScene {
     // MARK: - Monedas y velocidad
 
     /// Monedas en un carril libre de la fila: invitan a arriesgar.
-    private func spawnCoins(in free: Set<Int>, baseY: CGFloat) {
+    @discardableResult
+    private func spawnCoins(in free: Set<Int>, baseY: CGFloat) -> Int? {
         guard Double.random(in: 0..<1, using: &rng) < 0.55,
-              let lane = free.sorted().randomElement(using: &rng) else { return }
+              let lane = free.sorted().randomElement(using: &rng) else { return nil }
         let tex = texture("coin") { TextureFactory.coinImage() }
         let s = laneW * 0.42
         for i in -1...1 {
@@ -1114,7 +1191,16 @@ final class GameScene: SKScene {
             node.zPosition = 0.5
             vehiclesNode.addChild(node)
             coins.append(Coin(node: node, lane: lane))
+            let spin = SKAction.sequence([
+                SKAction.scaleX(to: 0.3, duration: 0.45),
+                SKAction.scaleX(to: 1, duration: 0.45)
+            ])
+            node.run(SKAction.sequence([
+                SKAction.wait(forDuration: Double(i + 1) * 0.12),
+                SKAction.repeatForever(spin)
+            ]))
         }
+        return lane
     }
 
     private func updateCoins(_ rel: CGFloat) {
@@ -1127,6 +1213,7 @@ final class GameScene: SKScene {
             let cp = c.node.position
             if abs(cp.x - p.x) < carW * 0.7 && abs(cp.y - p.y) < reach + c.node.size.height * 0.5 {
                 c.taken = true
+                c.node.removeAllActions()
                 coinsEarned += 1
                 score += 25
                 engine?.play(.coin)
