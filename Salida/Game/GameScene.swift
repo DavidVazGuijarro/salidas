@@ -993,7 +993,7 @@ final class GameScene: SKScene {
             }
 
             // Solo se premia esquivar: hay que moverse o saltar al acercarse al coche.
-            if !v.passed && vp.y > p.y - ps.height / 2 && vp.y - p.y < laneW * 7 {
+            if !v.passed && vp.y > p.y - ps.height / 2 && vp.y - p.y < laneW * 5 {
                 if v.watchLane < 0 {
                     v.watchLane = targetLane
                 } else if targetLane != v.watchLane {
@@ -1030,7 +1030,10 @@ final class GameScene: SKScene {
             return
         }
         // Pasar de largo sin esquivar (misma posición, carril de al lado) no da puntos.
-        guard v.moved else { return }
+        // Además, el movimiento tiene que ser relevante para ese coche: estar o acabar
+        // a un carril de distancia como mucho. Cambiar de carril lejos de él no cuenta.
+        guard v.moved,
+              abs(targetLane - v.laneIndex) <= 1 || abs(v.watchLane - v.laneIndex) <= 1 else { return }
         score += 20
         guard !v.hit, v.minGap > -carW * 0.2 else { return }
 
