@@ -45,6 +45,8 @@ enum SceneEvent {
     case exitDistance(Int?)
     case powers([PowerStatus])
     case weather(Weather)
+    /// Vehículo prioritario en camino: 0 ambulancia, 1 policía, 2 bomberos (nil = ninguno).
+    case siren(Int?)
     case finished(RunResult)
 }
 

@@ -207,7 +207,7 @@ final class GameScene: SKScene {
     /// Hora punta: tiempo restante con puntos x2.
     private var rushTime = 0.0
     /// Vehículos prioritarios: cuenta atrás, vehículo actual, su carril y pitido de aviso.
-    private var priorityIn = 30.0
+    private var priorityIn = 18.0
     private var priorityVehicle: Vehicle?
     private var priorityLane = -1
     private var priorityBeep = 0.0
@@ -583,10 +583,11 @@ final class GameScene: SKScene {
         }
         vehicles.removeAll()
         engine?.stopSiren()
+        emit(.siren(nil))
         landmark = 0
         priorityVehicle = nil
         priorityLane = -1
-        priorityIn = Double.random(in: 25...40)
+        priorityIn = Double.random(in: 12...22)
         for c in coins {
             c.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
@@ -875,7 +876,9 @@ final class GameScene: SKScene {
 
         var hazardLane: Int?
         let hazardChance = min(0.55, 0.30 + 0.03 * Double(level))
-        if Double.random(in: 0..<1, using: &rng) < hazardChance {
+        let hazardRoll = Double.random(in: 0..<1, using: &rng)
+        // Nunca se tapa el único carril libre ni el paso de unas obras con un obstáculo.
+        if free.count >= 2 && worksRows == 0 && hazardRoll < hazardChance {
             let lanes = free.sorted().filter { $0 != coinLane }
             hazardLane = spawnHazard(lanes: lanes, gap: gap)
         }
@@ -1020,7 +1023,7 @@ final class GameScene: SKScene {
             }
         }
         guard let pv = priorityVehicle else {
-            guard mode != .daily, stage >= 1, exitNode == nil, launch > 0.9, !dying, !airborne,
+            guard stage >= 1, exitNode == nil, launch > 0.9, !dying, !airborne,
                   stageTime > 4, stageTime < stageDuration - 9 else { return }
             priorityIn -= dt
             if priorityIn <= 0 { spawnPriority() }
@@ -1031,9 +1034,10 @@ final class GameScene: SKScene {
             pv.node.removeFromParent()
             vehicles.removeAll { $0 === pv }
             engine?.stopSiren()
+            emit(.siren(nil))
             priorityVehicle = nil
             priorityLane = -1
-            priorityIn = Double.random(in: 35...60)
+            priorityIn = Double.random(in: 25...40)
             return
         }
         pv.node.position.y += rel * 1.45
@@ -1127,6 +1131,7 @@ final class GameScene: SKScene {
                       "¡Bomberos hacia un incendio! Apártate"]
         emit(.banner(alerts[service], .bad))
         engine?.startSiren(service)
+        emit(.siren(service))
         haptic(heavy: true)
     }
 

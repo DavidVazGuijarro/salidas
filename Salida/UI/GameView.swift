@@ -30,6 +30,10 @@ struct GameView: View {
                     .ignoresSafeArea()
             }
 
+            if let service = session.siren, session.result == nil, !session.paused {
+                sirenAlert(service)
+            }
+
             if session.weather == .rain && !reduceFx {
                 RainDrops()
                     .ignoresSafeArea()
@@ -203,6 +207,30 @@ struct GameView: View {
     }
 
     // MARK: Tutorial y controles
+
+    /// Aviso de vehículo prioritario por detrás: destellos rojo y azul y su nombre.
+    private func sirenAlert(_ service: Int) -> some View {
+        let names = ["Ambulancia", "Policía", "Bomberos"]
+        return TimelineView(.animation) { timeline in
+            let on = Int(timeline.date.timeIntervalSinceReferenceDate * 3.5) % 2 == 0
+            VStack {
+                Spacer()
+                HStack(spacing: 8) {
+                    Image(systemName: "light.beacon.max.fill")
+                        .font(.system(size: 16, weight: .black))
+                    Text("\(names[min(2, max(0, service))]) detrás: déjale paso")
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(on ? Color(red: 0.85, green: 0.1, blue: 0.12) : Color(red: 0.12, green: 0.3, blue: 0.9)))
+                .padding(.bottom, buttons ? 130 : 80)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityLabel("\(names[min(2, max(0, service))]) por detrás, déjale paso")
+    }
 
     private func tutorialBubble(_ step: Int) -> some View {
         let icon = "arrow.left.and.right"

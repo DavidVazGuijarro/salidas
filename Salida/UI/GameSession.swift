@@ -24,6 +24,7 @@ final class GameSession: ObservableObject {
     @Published var paused = false
     @Published var result: RunResult?
     @Published var weather: Weather = .clear
+    @Published var siren: Int?
     /// Paso del tutorial: 0 moverse (nil = sin tutorial).
     @Published var tutorial: Int?
     private var tutorialCount = 0
@@ -98,6 +99,8 @@ final class GameSession: ObservableObject {
             powers = list
         case .weather(let value):
             if weather != value { weather = value }
+        case .siren(let value):
+            siren = value
         case .banner(let text, let kind):
             showBanner(text, kind)
         case .finished(let raw):
