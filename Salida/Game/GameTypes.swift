@@ -93,6 +93,8 @@ final class Vehicle {
     var warn = 0.0
     /// Vehículo prioritario (ambulancia, policía, bomberos): viene por detrás más rápido que el jugador.
     var priority = false
+    /// Taxi (amarillo, con cartel en el techo): protesta más con la bocina.
+    var taxi = false
     /// Ladrón que huye de la policía: va más lento que el tráfico y cambia de carril sin avisar.
     var thief = false
     var erratic = 0.0

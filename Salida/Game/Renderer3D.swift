@@ -169,9 +169,9 @@ final class Renderer3D: ObservableObject {
         ps.emittingDirection = v3(0, 0, 1)
         ps.emitterShape = SCNBox(width: 28, height: 9, length: 1, chamferRadius: 0)
         ps.particleImage = TextureFactory.dropImage()
-        ps.particleSize = 0.05
+        ps.particleSize = 0.035
         ps.stretchFactor = 1.8
-        ps.particleColor = SKColor(white: 1, alpha: 0.3)
+        ps.particleColor = SKColor(white: 1, alpha: 0.12)
         ps.blendMode = .additive
         speedLines.position = v3(0, 4, -46)
         speedLines.addParticleSystem(ps)
@@ -207,22 +207,106 @@ final class Renderer3D: ObservableObject {
         return image
     }
 
-    /// Mosaico de calzada: asfalto, huellas, líneas, arcén y bordillos.
+    /// Mosaico de calzada: asfalto con grano fino, manchas, grietas, juntas, líneas desgastadas y bordillos.
     private func roadTileImage(style: StageStyle, seed: UInt64) -> CGImage? {
-        let ppu: CGFloat = 24
+        let ppu: CGFloat = 32
         let W: CGFloat = 17
         let H = tileLength
         return TextureFactory.render(size: CGSize(width: W * ppu, height: H * ppu), scale: 1) { ctx in
-            ctx.setShouldAntialias(false)
+            var g = SplitMix64(seed: seed)
+            func rnd() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
             func px(_ worldX: CGFloat) -> CGFloat { (worldX + 8.5) * ppu }
+            let hp = H * ppu
+            let space = CGColorSpaceCreateDeviceRGB()
+            ctx.setShouldAntialias(true)
 
             // Asfalto y arcén
             ctx.setFillColor(style.asphalt.cg)
-            ctx.fill(CGRect(x: px(-7.5), y: 0, width: 12 * ppu, height: H * ppu))
+            ctx.fill(CGRect(x: px(-7.5), y: 0, width: 12 * ppu, height: hp))
             ctx.setFillColor(style.asphalt.shade(1.45).cg)
-            ctx.fill(CGRect(x: px(4.5), y: 0, width: 3 * ppu, height: H * ppu))
+            ctx.fill(CGRect(x: px(4.5), y: 0, width: 3 * ppu, height: hp))
 
-            // Bordillos rojiblancos
+            // Manchas grandes y suaves (asfalto más claro u oscuro por tramos)
+            for _ in 0..<80 {
+                let cx = px(-7.4) + rnd() * 14.8 * ppu
+                let cy = rnd() * hp
+                let rad = (0.8 + rnd() * 2.2) * ppu
+                let light = rnd() < 0.5
+                let a: CGFloat = 0.05 + rnd() * 0.05
+                let colors = [CGColor(gray: light ? 1 : 0, alpha: a), CGColor(gray: light ? 1 : 0, alpha: 0)] as CFArray
+                guard let grad = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) else { continue }
+                for dy in [-hp, 0, hp] {
+                    let c = CGPoint(x: cx, y: cy + dy)
+                    ctx.drawRadialGradient(grad, startCenter: c, startRadius: 0, endCenter: c, endRadius: rad, options: [])
+                }
+            }
+
+            // Huellas de neumático suaves (varias capas para difuminar el borde)
+            for lane in 0..<5 {
+                let c = CGFloat(lane - 2) * 3
+                for off in [-0.75, 0.75] {
+                    for (wd, al) in [(0.62, 0.025), (0.44, 0.03), (0.26, 0.035)] as [(CGFloat, CGFloat)] {
+                        ctx.setFillColor(CGColor(gray: 0, alpha: al))
+                        ctx.fill(CGRect(x: px(c + CGFloat(off)) - wd / 2 * ppu, y: 0, width: wd * ppu, height: hp))
+                    }
+                }
+            }
+
+            // Parches de reparación
+            for _ in 0..<5 {
+                let w = (0.8 + rnd() * 1.6) * ppu
+                let h = (0.6 + rnd() * 1.4) * ppu
+                let x = px(-7) + rnd() * 13 * ppu
+                let y = rnd() * (hp - h)
+                ctx.setFillColor(CGColor(gray: rnd() < 0.5 ? 0 : 0.7, alpha: 0.06))
+                ctx.fill(CGRect(x: x, y: y, width: w, height: h))
+            }
+
+            // Grano fino (puntos de 1 px) y gravilla clara
+            ctx.setShouldAntialias(false)
+            let fine = Int(W * H * ppu * ppu / 16)
+            for _ in 0..<fine {
+                let x = px(-7.5) + rnd() * 15 * ppu
+                let y = rnd() * hp
+                let light = rnd() < 0.45
+                let a = 0.04 + rnd() * 0.09
+                ctx.setFillColor(light ? CGColor(gray: 1, alpha: a) : CGColor(gray: 0, alpha: a * 1.3))
+                ctx.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+            let grit = Int(W * H * ppu * ppu / 140)
+            for _ in 0..<grit {
+                let x = px(-7.5) + rnd() * 15 * ppu
+                let y = rnd() * hp
+                ctx.setFillColor(CGColor(gray: 0.85, alpha: 0.12 + rnd() * 0.14))
+                ctx.fill(CGRect(x: x, y: y, width: 1 + CGFloat(Int(rnd() * 1.6)), height: 1))
+            }
+            ctx.setShouldAntialias(true)
+
+            // Grietas rellenas de alquitrán
+            ctx.setStrokeColor(CGColor(gray: 0.02, alpha: 0.5))
+            ctx.setLineWidth(1.1)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            for _ in 0..<9 {
+                var x = px(-7) + rnd() * 13 * ppu
+                var y = rnd() * hp * 0.9
+                ctx.move(to: CGPoint(x: x, y: y))
+                for _ in 0..<(8 + Int(rnd() * 8)) {
+                    x += (rnd() - 0.5) * 0.35 * ppu
+                    y += (0.05 + rnd() * 0.22) * ppu
+                    ctx.addLine(to: CGPoint(x: x, y: y))
+                }
+                ctx.strokePath()
+            }
+
+            // Junta de dilatación entre losas (en el borde del mosaico)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.35))
+            ctx.fill(CGRect(x: px(-7.5), y: 0, width: 15 * ppu, height: 2))
+            ctx.fill(CGRect(x: px(-7.5), y: hp - 2, width: 15 * ppu, height: 2))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.05))
+            ctx.fill(CGRect(x: px(-7.5), y: 2, width: 15 * ppu, height: 2))
+
+            // Bordillos rojiblancos con sombra
             for k in 0..<Int(H / 3) {
                 let red = k % 2 == 0
                 ctx.setFillColor(red ? CGColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
@@ -230,42 +314,30 @@ final class Renderer3D: ObservableObject {
                 ctx.fill(CGRect(x: 0, y: y, width: ppu, height: 3 * ppu))
                 ctx.fill(CGRect(x: px(7.5), y: y, width: ppu, height: 3 * ppu))
             }
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.22))
+            ctx.fill(CGRect(x: ppu, y: 0, width: 0.18 * ppu, height: hp))
+            ctx.fill(CGRect(x: px(7.5) - 0.18 * ppu, y: 0, width: 0.18 * ppu, height: hp))
 
-            // Huellas de neumático
-            for lane in 0..<5 {
-                let c = CGFloat(lane - 2) * 3
-                for off in [-0.75, 0.75] {
-                    ctx.setFillColor(CGColor(gray: 0, alpha: 0.08))
-                    ctx.fill(CGRect(x: px(c + CGFloat(off)) - 0.22 * ppu, y: 0, width: 0.44 * ppu, height: H * ppu))
-                }
-            }
-
-            // Granulado
-            var g = SplitMix64(seed: seed)
-            let count = Int(W * H * ppu * ppu / 60)
-            for _ in 0..<count {
-                let x = CGFloat(Double.random(in: 0..<1, using: &g)) * (W - 2) * ppu + ppu
-                let y = CGFloat(Double.random(in: 0..<1, using: &g)) * H * ppu
-                let light = Double.random(in: 0..<1, using: &g) < 0.45
-                let a = 0.05 + Double.random(in: 0..<1, using: &g) * 0.10
-                let d = 1 + CGFloat(Int(Double.random(in: 0..<1, using: &g) * 2.2))
-                ctx.setFillColor(light ? CGColor(gray: 1, alpha: a) : CGColor(gray: 0, alpha: a * 1.4))
-                ctx.fill(CGRect(x: x, y: y, width: d, height: d))
-            }
-
-            // Líneas continuas (borde izquierdo, arcén y borde derecho)
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
+            // Líneas continuas (borde izquierdo, arcén y borde derecho) y discontinuas
             let lw = 0.16 * ppu
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
             for wx in [-7.5, 4.5, 7.5] as [CGFloat] {
-                ctx.fill(CGRect(x: px(wx) - lw / 2, y: 0, width: lw, height: H * ppu))
+                ctx.fill(CGRect(x: px(wx) - lw / 2, y: 0, width: lw, height: hp))
             }
-            // Discontinuas
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.8))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.82))
             for wx in [-4.5, -1.5, 1.5] as [CGFloat] {
                 var y: CGFloat = 0
                 while y < H {
                     ctx.fill(CGRect(x: px(wx) - lw / 2, y: y * ppu, width: lw, height: 3 * ppu))
                     y += 6
+                }
+            }
+            // Desgaste de la pintura
+            ctx.setShouldAntialias(false)
+            for wx in [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5] as [CGFloat] {
+                for _ in 0..<260 {
+                    ctx.setFillColor(CGColor(gray: 0.12, alpha: 0.10 + rnd() * 0.25))
+                    ctx.fill(CGRect(x: px(wx) - lw / 2 + rnd() * lw, y: rnd() * hp, width: 1, height: 1 + CGFloat(Int(rnd() * 3))))
                 }
             }
         }
@@ -317,6 +389,10 @@ final class Renderer3D: ObservableObject {
         let roadMat = flatMaterial(image: cached("road-\(styleIndex)") { roadTileImage(style: s.style, seed: seed) })
         roadMat.lightingModel = .lambert
         roadMat.writesToDepthBuffer = true
+        roadMat.diffuse.mipFilter = .linear
+        roadMat.diffuse.minificationFilter = .linear
+        roadMat.diffuse.magnificationFilter = .linear
+        roadMat.diffuse.maxAnisotropy = 8
         roadMaterial = roadMat
         let grassMat = flatMaterial(image: cached("grass-\(styleIndex)") { grassImage(style: s.style, seed: seed &+ 7) })
         grassMat.lightingModel = .lambert
@@ -437,29 +513,138 @@ final class Renderer3D: ObservableObject {
         treesRoot.childNodes.forEach { $0.removeFromParentNode() }
         trees.removeAll()
         var g = SplitMix64(seed: seed &+ 99)
+        func r() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
         let trunkMat = mat(SKColor(red: 0.30, green: 0.20, blue: 0.12, alpha: 1), shiny: 0.1)
         let leafA = mat(style.deco.sk, shiny: 0.2)
         let leafB = mat(style.deco.shade(1.25).sk, shiny: 0.2)
+        let leafC = mat(style.deco.shade(0.78).sk, shiny: 0.2)
+        let conifer = ["Nieve", "Montaña", "Campo"].contains(style.name)
+        let desert = style.name == "Desierto"
+        let cactusMat = mat(SKColor(red: 0.26, green: 0.46, blue: 0.24, alpha: 1), shiny: 0.2)
+        let rockMat = mat(SKColor(red: 0.45, green: 0.38, blue: 0.30, alpha: 1), shiny: 0.1)
+
+        func cyl(_ rad: CGFloat, _ h: CGFloat, _ m: SCNMaterial, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat = 0) -> SCNNode {
+            let n = SCNNode(geometry: SCNCylinder(radius: rad, height: h))
+            n.geometry?.materials = [m]
+            n.position = v3(x, y, z)
+            return n
+        }
+        func arm(_ rad: CGFloat, _ len: CGFloat, _ m: SCNMaterial, _ x: CGFloat, _ y: CGFloat) -> SCNNode {
+            let n = cyl(rad, len, m, x, y)
+            n.eulerAngles = v3(0, 0, .pi / 2)
+            return n
+        }
+        func ball(_ rad: CGFloat, _ m: SCNMaterial, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat, sy: CGFloat = 1) -> SCNNode {
+            let n = SCNNode(geometry: SCNSphere(radius: rad))
+            n.geometry?.materials = [m]
+            n.position = v3(x, y, z)
+            n.scale = v3(1, sy, 1)
+            return n
+        }
+
         for i in 0..<44 {
             let side: CGFloat = i % 2 == 0 ? -1 : 1
-            let x = side * (CGFloat(Double.random(in: 0..<1, using: &g)) * 22 + 10.5)
-            let z0 = CGFloat(Double.random(in: 0..<1, using: &g)) * treePeriod
-            let sc = CGFloat(0.8 + Double.random(in: 0..<1, using: &g) * 1.0)
-
+            let x = side * (r() * 22 + 10.5)
+            let z0 = r() * treePeriod
+            let sc = 0.8 + r() * 1.0
             let tree = SCNNode()
-            let trunk = SCNNode(geometry: SCNCylinder(radius: 0.28, height: 2.2))
-            trunk.geometry?.materials = [trunkMat]
-            trunk.position = v3(0, 1.1, 0)
-            tree.addChildNode(trunk)
-            let crown = SCNNode(geometry: SCNSphere(radius: 1.7))
-            crown.geometry?.materials = [i % 3 == 0 ? leafB : leafA]
-            crown.position = v3(0, 3.3, 0)
-            crown.scale = v3(1, 1.15, 1)
-            tree.addChildNode(crown)
+            if desert {
+                if i % 3 == 0 {
+                    tree.addChildNode(ball(1.1, rockMat, 0, 0.5, 0, sy: 0.65))
+                    tree.addChildNode(ball(0.7, rockMat, 0.9, 0.3, 0.3, sy: 0.6))
+                } else {
+                    tree.addChildNode(cyl(0.35, 3.0, cactusMat, 0, 1.5))
+                    tree.addChildNode(cyl(0.22, 1.1, cactusMat, 0.75, 1.9))
+                    tree.addChildNode(arm(0.22, 0.8, cactusMat, 0.4, 1.5))
+                    tree.addChildNode(cyl(0.2, 0.9, cactusMat, -0.7, 2.1))
+                    tree.addChildNode(arm(0.2, 0.7, cactusMat, -0.4, 1.7))
+                }
+            } else if conifer && i % 4 != 0 {
+                tree.addChildNode(cyl(0.22, 1.3, trunkMat, 0, 0.65))
+                let radii: [CGFloat] = [1.7, 1.35, 1.0]
+                for (j, rad) in radii.enumerated() {
+                    let cone = SCNNode(geometry: SCNCone(topRadius: 0, bottomRadius: rad, height: 1.9))
+                    cone.geometry?.materials = [j % 2 == 0 ? leafA : leafC]
+                    cone.position = v3(0, 2.0 + CGFloat(j) * 1.15, 0)
+                    tree.addChildNode(cone)
+                }
+            } else if i % 7 == 3 {
+                tree.addChildNode(ball(0.95, leafB, 0, 0.5, 0, sy: 0.7))
+                tree.addChildNode(ball(0.7, leafA, 0.8, 0.35, 0.2, sy: 0.7))
+            } else {
+                tree.addChildNode(cyl(0.3, 2.4, trunkMat, 0, 1.2))
+                tree.addChildNode(ball(1.7, i % 3 == 0 ? leafB : leafA, 0, 3.4, 0, sy: 1.05))
+                tree.addChildNode(ball(1.2, leafC, 1.0, 3.0, 0.5, sy: 1.0))
+                tree.addChildNode(ball(1.1, leafB, -0.9, 3.1, -0.4, sy: 1.0))
+                tree.addChildNode(ball(0.9, leafA, 0.1, 4.3, -0.2, sy: 1.0))
+            }
             tree.scale = v3(sc, sc, sc)
+            tree.eulerAngles = v3(0, r() * 6, 0)
             tree.position = v3(x, 0, 0)
             treesRoot.addChildNode(tree)
             trees.append((tree, z0))
+        }
+
+        // Quitamiedos continuos a ambos lados
+        let railMat = mat(SKColor(white: 0.74, alpha: 1), shiny: 0.8)
+        let postMat = mat(SKColor(white: 0.32, alpha: 1), shiny: 0.3)
+        for side in [-1.0, 1.0] as [CGFloat] {
+            for k in 0..<12 {
+                let seg = SCNNode()
+                let rail = SCNNode(geometry: SCNBox(width: 0.1, height: 0.34, length: 7.85, chamferRadius: 0.05))
+                rail.geometry?.materials = [railMat]
+                rail.position = v3(0, 0.78, 0)
+                seg.addChildNode(rail)
+                let post = SCNNode(geometry: SCNBox(width: 0.14, height: 0.85, length: 0.14, chamferRadius: 0))
+                post.geometry?.materials = [postMat]
+                post.position = v3(0, 0.42, -3.9)
+                seg.addChildNode(post)
+                seg.position = v3(side * 9.4, 0, 0)
+                treesRoot.addChildNode(seg)
+                trees.append((seg, CGFloat(k) * 8))
+            }
+        }
+
+        // Farolas (con la cabeza luminosa) y señales de tráfico
+        let poleMat = mat(SKColor(white: 0.45, alpha: 1), shiny: 0.4)
+        let lampGlow = SKColor(red: 1, green: 0.88, blue: 0.55, alpha: 1)
+        let lampMat = mat(lampGlow, shiny: 0.5, emission: SKColor(red: 0.55, green: 0.48, blue: 0.28, alpha: 1))
+        for side in [-1.0, 1.0] as [CGFloat] {
+            for k in 0..<4 {
+                let lamp = SCNNode()
+                lamp.addChildNode(cyl(0.12, 7, poleMat, 0, 3.5))
+                let arm = SCNNode(geometry: SCNBox(width: 2.4, height: 0.12, length: 0.12, chamferRadius: 0))
+                arm.geometry?.materials = [poleMat]
+                arm.position = v3(-side * 1.2, 7, 0)
+                lamp.addChildNode(arm)
+                let head = SCNNode(geometry: SCNBox(width: 0.9, height: 0.16, length: 0.45, chamferRadius: 0.05))
+                head.geometry?.materials = [lampMat]
+                head.position = v3(-side * 2.3, 6.92, 0)
+                lamp.addChildNode(head)
+                lamp.position = v3(side * 10.6, 0, 0)
+                treesRoot.addChildNode(lamp)
+                trees.append((lamp, CGFloat(k) * 24 + (side > 0 ? 12 : 0)))
+            }
+        }
+        let signBlue = mat(SKColor(red: 0.10, green: 0.30, blue: 0.70, alpha: 1), shiny: 0.3,
+                           emission: SKColor(red: 0.02, green: 0.06, blue: 0.14, alpha: 1))
+        let signWhite = mat(SKColor.white, shiny: 0.3, emission: SKColor(white: 0.2, alpha: 1))
+        for k in 0..<3 {
+            let side: CGFloat = k % 2 == 0 ? 1 : -1
+            let sign = SCNNode()
+            sign.addChildNode(cyl(0.1, 3.4, poleMat, -0.8, 1.7))
+            sign.addChildNode(cyl(0.1, 3.4, poleMat, 0.8, 1.7))
+            let frame = SCNNode(geometry: SCNBox(width: 2.6, height: 1.7, length: 0.1, chamferRadius: 0.05))
+            frame.geometry?.materials = [signWhite]
+            frame.position = v3(0, 3.6, 0)
+            sign.addChildNode(frame)
+            let face = SCNNode(geometry: SCNBox(width: 2.35, height: 1.45, length: 0.12, chamferRadius: 0.03))
+            face.geometry?.materials = [signBlue]
+            face.position = v3(0, 3.6, 0.02)
+            sign.addChildNode(face)
+            sign.position = v3(side * 11.4, 0, 0)
+            treesRoot.addChildNode(sign)
+            trees.append((sign, CGFloat(k) * 32 + 9))
         }
     }
 
@@ -565,7 +750,7 @@ final class Renderer3D: ObservableObject {
     // MARK: - Modelos
 
     private func buildVehicle(kind: VehicleKind, w: CGFloat, l: CGFloat, body: RGB, accent: RGB,
-                              emergency: Bool = false) -> SCNNode {
+                              emergency: Bool = false, taxi: Bool = false) -> SCNNode {
         let root = SCNNode()
         let bodyMat = mat(body.sk, shiny: 0.9)
         let bodyDark = mat(body.shade(0.8).sk, shiny: 0.6)
@@ -583,13 +768,24 @@ final class Renderer3D: ObservableObject {
             root.addChildNode(n)
         }
 
+        /// Lámina inclinada (parabrisas y luneta): tilt negativo = el borde trasero sube.
+        func slab(_ sw: CGFloat, _ th: CGFloat, _ len: CGFloat, tilt: CGFloat, y: CGFloat, z: CGFloat, _ m: SCNMaterial) {
+            let n = SCNNode(geometry: SCNBox(width: sw, height: th, length: len, chamferRadius: 0.01))
+            n.geometry?.materials = [m]
+            n.position = v3(0, y, z)
+            n.eulerAngles = v3(tilt, 0, 0)
+            root.addChildNode(n)
+        }
+
         let wheelZs: [CGFloat]
         switch kind {
         case .car:
             box(w, 0.62, l, 0.22, bodyMat, y: 0.68)
             box(w * 0.14, 0.03, l * 0.92, 0, accentMat, y: 1.0)
-            box(w * 0.84, 0.56, l * 0.44, 0.2, glass, y: 1.2, z: l * 0.06)
-            box(w * 0.78, 0.07, l * 0.30, 0.03, bodyDark, y: 1.5, z: l * 0.06)
+            box(w * 0.84, 0.5, l * 0.30, 0.16, glass, y: 1.22, z: l * 0.10)
+            box(w * 0.78, 0.07, l * 0.28, 0.03, bodyDark, y: 1.5, z: l * 0.10)
+            slab(w * 0.80, 0.05, hypot(l * 0.15, 0.5), tilt: -atan2(0.5, l * 0.15), y: 1.24, z: -l * 0.125, glass)
+            slab(w * 0.80, 0.05, hypot(l * 0.13, 0.5), tilt: atan2(0.5, l * 0.13), y: 1.24, z: l * 0.315, glass)
             wheelZs = [-l * 0.30, l * 0.30]
         case .van:
             box(w, 0.7, l, 0.2, bodyMat, y: 0.74)
@@ -660,12 +856,19 @@ final class Renderer3D: ObservableObject {
                 wheel.eulerAngles = v3(0, 0, .pi / 2)
                 wheel.position = v3(side * (w / 2 - 0.05), 0.38, z)
                 root.addChildNode(wheel)
-                let hubGeo = SCNCylinder(radius: 0.18, height: 0.36)
+                let hubGeo = SCNCylinder(radius: 0.22, height: 0.37)
                 hubGeo.materials = [hubMat]
                 let hub = SCNNode(geometry: hubGeo)
                 hub.eulerAngles = v3(0, 0, .pi / 2)
                 hub.position = wheel.position
                 root.addChildNode(hub)
+                // Llanta: aro metálico en la cara exterior del neumático
+                let rimGeo = SCNTorus(ringRadius: 0.29, pipeRadius: 0.045)
+                rimGeo.materials = [hubMat]
+                let rim = SCNNode(geometry: rimGeo)
+                rim.eulerAngles = v3(0, 0, .pi / 2)
+                rim.position = v3(wheel.position.x + side * 0.17, wheel.position.y, z)
+                root.addChildNode(rim)
             }
         }
 
@@ -675,6 +878,29 @@ final class Renderer3D: ObservableObject {
         for side in [-1.0, 1.0] as [CGFloat] {
             box(w * 0.22, 0.16, 0.06, 0.02, head, y: 0.78, z: -l / 2 - 0.01, x: side * w * 0.3)
             box(w * 0.22, 0.16, 0.06, 0.02, tail, y: 0.78, z: l / 2 + 0.01, x: side * w * 0.3)
+        }
+
+        // Parachoques, parrilla, matrícula, piloto corrido y retrovisores
+        if kind != .bike {
+            let dark = mat(SKColor(white: 0.05, alpha: 1), shiny: 0.4)
+            box(w * 0.98, 0.14, 0.14, 0.05, dark, y: 0.40, z: -l / 2 - 0.02)
+            box(w * 0.98, 0.14, 0.14, 0.05, dark, y: 0.40, z: l / 2 + 0.02)
+            box(w * 0.46, 0.14, 0.05, 0.02, dark, y: 0.66, z: -l / 2 - 0.02)
+            box(w * 0.26, 0.13, 0.03, 0.01, mat(SKColor.white, shiny: 0.3), y: 0.52, z: l / 2 + 0.07)
+            if kind == .car || kind == .van {
+                box(w * 0.74, 0.05, 0.04, 0, tail, y: 0.92, z: l / 2 + 0.01)
+                let mz: CGFloat = kind == .car ? -l * 0.17 : -l * 0.28
+                for side in [-1.0, 1.0] as [CGFloat] {
+                    box(0.14, 0.1, 0.2, 0.03, bodyDark, y: kind == .car ? 1.06 : 1.2, z: mz, x: side * (w / 2 + 0.08))
+                }
+            }
+        }
+
+        // Taxi: cartel luminoso sobre el techo
+        if taxi {
+            let lit = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
+            box(w * 0.34, 0.2, 0.3, 0.05, mat(lit, shiny: 0.4, emission: SKColor(red: 0.6, green: 0.55, blue: 0.3, alpha: 1)),
+                y: 1.66, z: l * 0.10)
         }
 
         // Luces de emergencia (ambulancia)
@@ -1122,7 +1348,7 @@ final class Renderer3D: ObservableObject {
                 node = existing
             } else {
                 node = buildVehicle(kind: c.kind, w: c.w * k, l: c.l * k, body: c.body, accent: c.accent,
-                                    emergency: c.emergency)
+                                    emergency: c.emergency, taxi: c.taxi)
                 entities.addChildNode(node)
                 carNodes[c.id] = node
             }

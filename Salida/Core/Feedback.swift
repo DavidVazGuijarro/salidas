@@ -112,6 +112,10 @@ final class EngineSound {
     private let musicLead = AVAudioPlayerNode()
     private var musicBuffers: (AVAudioPCMBuffer, AVAudioPCMBuffer)?
     private var effects: [SoundEffect: AVAudioPCMBuffer] = [:]
+    private let wind = AVAudioPlayerNode()
+    private var gear = 0
+    private var currentRate: Float = 0.7
+    private var shiftDip: Float = 0
     private let siren = AVAudioPlayerNode()
     private let sirenSpeed = AVAudioUnitVarispeed()
     private var sirenBuffers: [AVAudioPCMBuffer] = []
@@ -144,33 +148,48 @@ final class EngineSound {
         var noise = SplitMix64(seed: 7)
         guard let loop = Self.makeBuffer(format: format, seconds: 1.0, { t in
             var s = 0.0
+            // Motor de combustión: una explosión por pulso, con un golpe grave que se apaga rápido
+            // y un tono metálico. Cada pulso varía un poco para que no suene a máquina de coser.
+            func frac(_ x: Double) -> Double { x - x.rounded(.down) }
+            func pulseEngine(rate fp: Double, decay: Double, tone: Double, rasp: Double, thump: Double) -> Double {
+                let idx = Int(t * fp)
+                let tl = frac(t * fp) / fp
+                let jitter = 0.78 + 0.22 * frac(abs(sin(Double(idx) * 12.9898)) * 43758.5453)
+                let alt = idx % 2 == 0 ? 1.0 : 0.82
+                var v = exp(-tl * decay) * sin(2 * .pi * tone * tl)
+                v += 0.6 * exp(-tl * decay * 0.45) * sin(2 * .pi * tone * 0.5 * tl)
+                v += thump * exp(-tl * decay * 0.25) * sin(2 * .pi * (fp * 0.5) * tl)
+                v += rasp * Double.random(in: -1...1, using: &noise) * exp(-tl * decay * 1.8)
+                return v * jitter * alt
+            }
             switch profile {
             case 1:
                 // Eléctrico: zumbido limpio y agudo, casi sin ruido.
                 s = 0.34 * sin(2 * .pi * 240 * t) + 0.22 * sin(2 * .pi * 480 * t)
                 s += 0.10 * sin(2 * .pi * 960 * t) + 0.08 * sin(2 * .pi * 120 * t)
             case 2:
-                // Diésel: golpeteo grave a 20 pulsos por segundo.
-                let knock = 0.55 + 0.45 * pow(abs(sin(.pi * 20 * t)), 6)
-                s = (0.5 * sin(2 * .pi * 40 * t) + 0.3 * sin(2 * .pi * 80 * t) + 0.12 * sin(2 * .pi * 160 * t)) * knock
-                s += 0.05 * Double.random(in: -1...1, using: &noise)
+                // Diésel: pocos pulsos, golpe seco y grave.
+                s = pulseEngine(rate: 30, decay: 150, tone: 130, rasp: 0.5, thump: 0.5) * 0.9
             case 3:
-                // Deportivo: grave y rasposo, con muchos armónicos.
-                for h in 1...7 { s += sin(2 * .pi * 80 * Double(h) * t) / Double(h) * 0.30 }
-                s += 0.05 * Double.random(in: -1...1, using: &noise)
+                // Deportivo: más pulsos, más agudo y con raspado.
+                s = pulseEngine(rate: 100, decay: 380, tone: 320, rasp: 0.35, thump: 0.25) * 0.8
             case 4:
-                // Pesado: rumor muy grave.
-                s = 0.6 * sin(2 * .pi * 30 * t) + 0.35 * sin(2 * .pi * 60 * t) + 0.2 * sin(2 * .pi * 90 * t)
-                s += 0.07 * Double.random(in: -1...1, using: &noise)
+                // Pesado: muy grave y lento.
+                s = pulseEngine(rate: 24, decay: 110, tone: 80, rasp: 0.4, thump: 0.7)
             default:
-                s = 0.55 * sin(2 * .pi * 60 * t)
-                s += 0.30 * sin(2 * .pi * 120 * t)
-                s += 0.18 * sin(2 * .pi * 180 * t)
-                s += 0.07 * sin(2 * .pi * 300 * t)
-                s += 0.03 * Double.random(in: -1...1, using: &noise)
+                s = pulseEngine(rate: 60, decay: 300, tone: 210, rasp: 0.25, thump: 0.35)
             }
             return s * 0.5
         }) else { return }
+
+        // Viento y rodadura: ruido filtrado que sube con la velocidad.
+        var windNoise = SplitMix64(seed: 23)
+        var windLow = 0.0
+        let windLoop = Self.makeBuffer(format: format, seconds: 1.0) { _ in
+            let n = Double.random(in: -1...1, using: &windNoise)
+            windLow += 0.12 * (n - windLow)
+            return windLow * 2.2
+        }
 
         // Bocina: dos tonos a la vez, corta o doble pitido.
         effects[.horn] = Self.makeBuffer(format: format, seconds: 0.5) { t in
@@ -288,6 +307,8 @@ final class EngineSound {
         engine.attach(varispeed)
         engine.attach(sfx)
         engine.attach(siren)
+        engine.attach(wind)
+        engine.connect(wind, to: engine.mainMixerNode, format: format)
         engine.attach(sirenSpeed)
         engine.connect(siren, to: sirenSpeed, format: format)
         engine.connect(sirenSpeed, to: engine.mainMixerNode, format: format)
@@ -299,6 +320,7 @@ final class EngineSound {
         engine.connect(varispeed, to: engine.mainMixerNode, format: format)
         engine.connect(sfx, to: engine.mainMixerNode, format: format)
         player.scheduleBuffer(loop, at: nil, options: .loops, completionHandler: nil)
+        if let windLoop { wind.scheduleBuffer(windLoop, at: nil, options: .loops, completionHandler: nil) }
         if let (b, l) = musicBuffers {
             musicBase.scheduleBuffer(b, at: nil, options: .loops, completionHandler: nil)
             musicLead.scheduleBuffer(l, at: nil, options: .loops, completionHandler: nil)
@@ -317,6 +339,8 @@ final class EngineSound {
             player.volume = 0.2
             sfx.volume = 0.8
             player.play()
+            wind.volume = 0
+            wind.play()
             sfx.play()
             musicBase.volume = 0.12
             musicLead.volume = 0
@@ -333,8 +357,24 @@ final class EngineSound {
     func setIntensity(_ x: Double) {
         guard ready, !muted else { return }
         let v = max(0, min(1, x))
-        varispeed.rate = Float(0.65 + 1.5 * v)
-        player.volume = Float(0.10 + 0.16 * v)
+        var target: Double
+        if profile == 1 {
+            target = 0.65 + 1.55 * v
+        } else {
+            // Caja de cambios de cinco marchas: el régimen sube dentro de cada marcha y cae al cambiar.
+            let gears = 5.0
+            let g = min(gears - 1, (v * gears).rounded(.down))
+            if Int(g) != gear {
+                if Int(g) > gear { shiftDip = 1 }
+                gear = Int(g)
+            }
+            target = 0.70 + 0.80 * (v * gears - g) + 0.04 * g
+        }
+        currentRate += (Float(target) - currentRate) * (Float(target) > currentRate ? 0.35 : 0.18)
+        shiftDip = max(0, shiftDip - 0.08)
+        varispeed.rate = currentRate
+        player.volume = Float(0.10 + 0.16 * v) * (1 - 0.55 * shiftDip)
+        wind.volume = Float(0.015 + 0.16 * v * v)
     }
 
     /// 0 = solo la base, 1 = melodía a todo volumen (la sube el combo).
@@ -377,7 +417,10 @@ final class EngineSound {
     func setMuted(_ on: Bool) {
         muted = on
         guard ready else { return }
-        if on { siren.volume = 0 }
+        if on {
+            siren.volume = 0
+            wind.volume = 0
+        }
         player.volume = on ? 0 : 0.2
         sfx.volume = on ? 0 : 0.8
         musicBase.volume = on ? 0 : 0.12
@@ -389,6 +432,7 @@ final class EngineSound {
         player.stop()
         sfx.stop()
         siren.stop()
+        wind.stop()
         musicBase.stop()
         musicLead.stop()
         engine.stop()

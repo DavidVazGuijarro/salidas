@@ -980,13 +980,16 @@ final class GameScene: SKScene {
         // Se conserva el sorteo para no alterar la ruta diaria; las ambulancias ya solo son prioritarias.
         _ = Double.random(in: 0..<1, using: &rng)
         let emergency = false
-        var bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : colors.0
-        var accentColor = emergency ? RGB(0.85, 0.12, 0.14) : colors.1
+        // Algunos coches del tráfico son taxis (el sorteo se hace siempre para no alterar la ruta diaria).
+        let taxiDraw = Double.random(in: 0..<1, using: &rng)
+        let taxi = kind == .car && taxiDraw < 0.10
+        var bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : (taxi ? RGB(0.97, 0.78, 0.10) : colors.0)
+        var accentColor = emergency ? RGB(0.85, 0.12, 0.14) : (taxi ? RGB(0.07, 0.07, 0.08) : colors.1)
         if kind == .boss {
             bodyColor = RGB(0.62, 0.10, 0.12)
             accentColor = RGB(0.98, 0.78, 0.10)
         }
-        let tex = texture("v-\(kind.rawValue)-\(emergency ? "amb" : (kind == .boss ? "boss" : String(idx)))") {
+        let tex = texture("v-\(kind.rawValue)-\(emergency ? "amb" : (taxi ? "taxi" : (kind == .boss ? "boss" : String(idx))))") {
             TextureFactory.vehicleImage(size: sz, body: bodyColor, accent: accentColor, kind: kind)
         }
         let node = SKSpriteNode(texture: tex, size: sz)
@@ -1009,6 +1012,7 @@ final class GameScene: SKScene {
         vehicle.body = colors.0
         vehicle.accent = colors.1
         vehicle.emergency = emergency
+        vehicle.taxi = taxi
         vehicle.body = bodyColor
         vehicle.accent = accentColor
         if kind == .bike {
@@ -1488,8 +1492,8 @@ final class GameScene: SKScene {
 
         let gap = v.minGap
         // A veces el conductor protesta con la bocina cuando pasas muy cerca.
-        if gap < carW * 0.15 && Double.random(in: 0..<1) < 0.22 {
-            let honk: SoundEffect = Bool.random() ? .horn : .hornDouble
+        if gap < carW * 0.15 && Double.random(in: 0..<1) < (v.taxi ? 0.6 : 0.22) {
+            let honk: SoundEffect = v.taxi ? .hornDouble : (Bool.random() ? .horn : .hornDouble)
             engine?.play(honk)
         }
         let name: String
@@ -2262,6 +2266,7 @@ struct Snapshot3D {
         let rot: CGFloat
         let emergency: Bool
         let flash: Bool
+        let taxi: Bool
         /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
         let signal: Int
     }
@@ -2349,7 +2354,7 @@ extension GameScene {
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
-                           flash: v.warn > 0, signal: v.warn > 0 ? v.swerveDir : 0)
+                           flash: v.warn > 0, taxi: v.taxi, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
