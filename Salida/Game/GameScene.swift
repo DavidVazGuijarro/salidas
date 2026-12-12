@@ -206,6 +206,9 @@ final class GameScene: SKScene {
     private var exitStation = false
     /// Hora punta: tiempo restante con puntos x2.
     private var rushTime = 0.0
+    /// Arcén abierto como carril adicional: segundos restantes.
+    private var extraTime = 0.0
+    private var extraWarned = false
     /// Vehículos prioritarios: cuenta atrás, vehículo actual, su carril y pitido de aviso.
     private var priorityIn = 18.0
     private var priorityVehicle: Vehicle?
@@ -828,8 +831,11 @@ final class GameScene: SKScene {
         let closedNow: Int = (exitNode != nil && exitSide < 0) ? 0 : (closedLane ?? -1)
         // Con un vehículo prioritario en camino, su carril queda libre y hay menos tráfico.
         let prioNow: Int = priorityVehicle != nil ? priorityLane : -1
-        var order: [Int] = [0, 1, 2, 3].filter { $0 != closedNow && $0 != prioNow }
+        // Con el arcén abierto hay un carril más por el que repartir el tráfico.
+        let lanePool: [Int] = extraTime > 3 ? [0, 1, 2, 3, 4] : [0, 1, 2, 3]
+        var order: [Int] = lanePool.filter { $0 != closedNow && $0 != prioNow }
         order.shuffle(using: &rng)
+        if closedNow >= 0 || worksRows > 0 { blockedCount = min(blockedCount, 1) }
         blockedCount = min(blockedCount, order.count - 1)
         var blocked = Set(order.prefix(blockedCount))
         var free: Set<Int> = Set(order).subtracting(blocked)
@@ -927,6 +933,7 @@ final class GameScene: SKScene {
                 let edge = sLane < 0.5 ? 0 : 3
                 closedLane = edge
                 closeRows = 6
+                openExtraLane(14)
                 rowsSinceSpecial = 0
                 emit(.banner("Carril cerrado por obras", .info))
             }
@@ -936,10 +943,15 @@ final class GameScene: SKScene {
                 rowsSinceSpecial = 0
             } else if sRoll >= 0.20 && sRoll < 0.28 && level >= 2 {
                 worksRows = 3
+                openExtraLane(10)
                 rowsSinceSpecial = 0
                 emit(.banner("Obras: sigue el desvío", .info))
+            } else if sRoll >= 0.40 && sRoll < 0.46 && level >= 1 && extraTime <= 0 {
+                openExtraLane(12)
+                rowsSinceSpecial = 0
             } else if sRoll >= 0.34 && sRoll < 0.40 && level >= 1 && rushTime <= 0 && exitNode == nil {
                 rushTime = 12
+                openExtraLane(12)
                 rowsSinceSpecial = 0
                 emit(.banner("Hora punta: tráfico denso, puntos x2", .good))
             }
@@ -1062,6 +1074,14 @@ final class GameScene: SKScene {
         }
     }
 
+    /// Abre el arcén como carril adicional durante unos segundos para aliviar el tráfico.
+    private func openExtraLane(_ seconds: Double) {
+        guard exitNode == nil, stageTime < stageDuration - 10, !inTunnel else { return }
+        if extraTime <= 0 { emit(.banner("Arcén abierto: carril adicional", .good)) }
+        extraTime = max(extraTime, seconds)
+        extraWarned = false
+    }
+
     private func spawnPriority() {
         let service = Int.random(in: 0..<3)
         let kind: VehicleKind = service == 0 ? .van : (service == 1 ? .car : .truck)
@@ -1130,6 +1150,7 @@ final class GameScene: SKScene {
         let alerts = ["¡Ambulancia por detrás hacia el hospital! Apártate", "¡Policía persiguiendo a un ladrón! Apártate",
                       "¡Bomberos hacia un incendio! Apártate"]
         emit(.banner(alerts[service], .bad))
+        openExtraLane(12)
         engine?.startSiren(service)
         emit(.siren(service))
         haptic(heavy: true)
@@ -1189,6 +1210,8 @@ final class GameScene: SKScene {
         exitStation = stationRoll < 0.25 && stage >= 1
         closedLane = nil
         closeRows = 0
+        extraTime = 0
+        if targetLane > 3 && exitSide < 0 { targetLane = 3 }
         let left = exitSide < 0
         let style = currentStyle
 
@@ -1910,7 +1933,7 @@ final class GameScene: SKScene {
             slipPushTime -= dt
             if slipPushTime <= 0 {
                 let next = targetLane + slipPushDir
-                if next >= 0 && next <= (exitOpen ? 4 : 3) {
+                if next >= 0 && next <= ((exitOpen || extraTime > 0) ? 4 : 3) {
                     targetLane = next
                     floatText("¡Derrape!", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
                               color: SKColor(red: 1, green: 0.8, blue: 0.4, alpha: 1), fontSize: 20)
@@ -1925,6 +1948,17 @@ final class GameScene: SKScene {
         magnetTime = max(0, magnetTime - dt)
         turboTime = max(0, turboTime - dt)
         doubleTime = max(0, doubleTime - dt)
+        if extraTime > 0 {
+            extraTime -= dt
+            if extraTime <= 3 && !extraWarned {
+                extraWarned = true
+                emit(.banner("El carril adicional se cierra", .info))
+            }
+            if extraTime <= 0 {
+                extraTime = 0
+                if targetLane > 3 && !exitOpen { targetLane = 3 }
+            }
+        }
         if rushTime > 0 {
             rushTime -= dt
             if rushTime <= 0 { emit(.banner("Fin de la hora punta", .info)) }
@@ -2120,7 +2154,7 @@ final class GameScene: SKScene {
     /// Mueve un carril a la izquierda (-1) o a la derecha (+1).
     func requestMove(_ delta: Int) {
         guard running, !finished, !dying, !isPaused else { return }
-        let maxLane = exitOpen ? 4 : 3
+        let maxLane = (exitOpen || extraTime > 0) ? 4 : 3
         let next = targetLane + delta
         guard next >= 0, next <= maxLane else { return }
         targetLane = next
