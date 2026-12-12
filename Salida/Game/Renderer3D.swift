@@ -76,6 +76,7 @@ final class Renderer3D: ObservableObject {
     private var ghostNode: SCNNode?
     private var landKick: CGFloat = 0
     private var duckAmt: CGFloat = 0
+    private var headlightZ: CGFloat = -2
     private var tunnelAmt: CGFloat = 0
     private let tunnelRoot = SCNNode()
     private var tunnelLamps: [(node: SCNNode, z0: CGFloat)] = []
@@ -145,6 +146,10 @@ final class Renderer3D: ObservableObject {
         root.addChildNode(cameraNode)
         root.addChildNode(aimNode)
         root.addChildNode(ambientNode)
+        // El faro vive siempre en la escena, fuera del coche: si su nodo se oculta (parpadeo al
+        // chocar) cambia el número de luces y Metal aborta con u_lightIndicesBuffer.
+        headlight.light = headSpot
+        root.addChildNode(headlight)
         root.addChildNode(sunNode)
         root.addChildNode(tilesRoot)
         root.addChildNode(treesRoot)
@@ -841,10 +846,7 @@ final class Renderer3D: ObservableObject {
         let l = w * car.kind.length
         let node = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent)
         node.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
-        headlight = SCNNode()
-        headlight.position = v3(0, 1.6, -l / 2)
-        headlight.light = headSpot   // siempre enganchada: cambiar el número de luces en caliente rompe Metal
-        node.addChildNode(headlight)
+        headlightZ = -l / 2
         buildPlayerFx(node, w: w, l: l)
         if !game.plate.isEmpty { node.addChildNode(plateNode(game.plate, w: w, l: l)) }
 
@@ -1031,6 +1033,7 @@ final class Renderer3D: ObservableObject {
         node.position = v3(wx, jumpHeight, 0)
         node.eulerAngles = v3(s.big ? 0.22 * s.jump : 0, s.yaw, 0)
         node.isHidden = s.hidden
+        headlight.position = v3(wx, jumpHeight + 1.6, headlightZ)
         duckAmt += (s.duck - duckAmt) * 0.35
         node.scale = v3(1, 1 - 0.45 * duckAmt, 1)
         shieldFx.isHidden = !s.shield
