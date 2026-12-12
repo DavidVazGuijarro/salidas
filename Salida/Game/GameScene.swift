@@ -1605,7 +1605,8 @@ final class GameScene: SKScene {
 
     private func hit(_ h: Hazard) {
         let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
-        if airborne {
+        // Las vallas y conos de obras no se saltan: son un carril cerrado de verdad.
+        if airborne && h.kind != .cones {
             guard h.kind != .ramp else { return }
             score += 30
             floatText("¡Salto! +30", at: at, color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)

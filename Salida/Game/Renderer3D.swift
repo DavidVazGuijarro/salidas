@@ -480,8 +480,8 @@ final class Renderer3D: ObservableObject {
 
         scene.background.contents = sky.sk
         scene.fogColor = sky.sk
-        scene.fogStartDistance = baseFogStart * (0.55 + 0.45 * day)
-        scene.fogEndDistance = baseFogEnd * (0.65 + 0.35 * day)
+        scene.fogStartDistance = baseFogStart * (0.8 + 0.2 * day)
+        scene.fogEndDistance = baseFogEnd * (0.85 + 0.15 * day)
         if weatherNow == .rain {
             lightningIn -= 1.0 / 60
             if lightningIn <= 0 {
@@ -512,7 +512,7 @@ final class Renderer3D: ObservableObject {
             sky = RGB(0.60, 0.78, 0.94)
         case .rain:
             sky = RGB(0.42, 0.47, 0.54)
-            fogStart = 16; fogEnd = 54; ambient = 480; sun = 420
+            fogStart = 26; fogEnd = 85; ambient = 480; sun = 420
             let rain = SCNParticleSystem()
             rain.birthRate = 900
             rain.particleLifeSpan = 0.7
@@ -532,11 +532,11 @@ final class Renderer3D: ObservableObject {
             rainNode = node
         case .night:
             sky = RGB(0.07, 0.09, 0.18)
-            fogStart = 18; fogEnd = 70; ambient = 420; sun = 160
+            fogStart = 26; fogEnd = 95; ambient = 420; sun = 160
             headSpot.intensity = 3800
         case .fog:
             sky = RGB(0.78, 0.80, 0.83)
-            fogStart = 5; fogEnd = 30
+            fogStart = 16; fogEnd = 68
         }
         if let road = roadMaterial {
             if s.weather == .rain {
