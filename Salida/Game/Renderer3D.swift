@@ -1705,41 +1705,80 @@ final class Renderer3D: ObservableObject {
         playerBlob.opacity = 0.8 * shrink
     }
 
-    /// Bomberos a pie junto al camión aparcado: uno con la manguera y dos que vigilan, y la manguera tendida.
-    private func buildFirefighters(dir: CGFloat, w: CGFloat, l: CGFloat) -> SCNNode {
+    /// Personal a pie junto al vehículo de emergencia aparcado, según el servicio:
+    /// bomberos con la manguera, sanitarios con una camilla o agentes con un detenido.
+    private func buildCrew(service: Int, dir: CGFloat, w: CGFloat, l: CGFloat) -> SCNNode {
         let crew = SCNNode()
         crew.name = "crew"
         let navy = mat(SKColor(red: 0.08, green: 0.10, blue: 0.20, alpha: 1), shiny: 0.2)
-        let stripe = mat(SKColor(red: 0.98, green: 0.82, blue: 0.1, alpha: 1), shiny: 0.5)
-        let helmetMat = mat(SKColor(red: 0.85, green: 0.12, blue: 0.10, alpha: 1), shiny: 0.7)
+        let yellow = mat(SKColor(red: 0.98, green: 0.82, blue: 0.1, alpha: 1), shiny: 0.5)
+        let lime = mat(SKColor(red: 0.80, green: 0.90, blue: 0.15, alpha: 1), shiny: 0.4)
+        let white = mat(SKColor(white: 0.95, alpha: 1), shiny: 0.4)
+        let orange = mat(SKColor(red: 0.90, green: 0.45, blue: 0.10, alpha: 1), shiny: 0.2)
+        let grey = mat(SKColor(white: 0.40, alpha: 1), shiny: 0.2)
+        let redHelmet = mat(SKColor(red: 0.85, green: 0.12, blue: 0.10, alpha: 1), shiny: 0.7)
         let skin = mat(SKColor(red: 0.85, green: 0.65, blue: 0.52, alpha: 1), shiny: 0.2)
-        func person(at p: SCNVector3) -> SCNNode {
+        let hair = mat(SKColor(white: 0.10, alpha: 1), shiny: 0.2)
+        func person(at p: SCNVector3, top: SCNMaterial, stripe: SCNMaterial?, legs: SCNMaterial, head: SCNMaterial,
+                    armsUp: Bool = false) -> SCNNode {
             let n = SCNNode()
-            func part(_ g: SCNGeometry, _ m: SCNMaterial, _ y: CGFloat) {
+            func part(_ g: SCNGeometry, _ m: SCNMaterial, _ x: CGFloat, _ y: CGFloat, _ z: CGFloat = 0) -> SCNNode {
                 g.materials = [m]
                 let pn = SCNNode(geometry: g)
-                pn.position = v3(0, y, 0)
+                pn.position = v3(x, y, z)
                 n.addChildNode(pn)
+                return pn
             }
-            part(SCNBox(width: 0.32, height: 0.72, length: 0.22, chamferRadius: 0.04), navy, 0.36)
-            part(SCNBox(width: 0.44, height: 0.62, length: 0.28, chamferRadius: 0.05), navy, 1.02)
-            part(SCNBox(width: 0.45, height: 0.08, length: 0.29, chamferRadius: 0.01), stripe, 0.86)
-            part(SCNBox(width: 0.45, height: 0.06, length: 0.29, chamferRadius: 0.01), stripe, 0.46)
-            part(SCNSphere(radius: 0.14), skin, 1.46)
-            let helmet = SCNSphere(radius: 0.19)
-            part(helmet, helmetMat, 1.54)
+            _ = part(SCNBox(width: 0.32, height: 0.72, length: 0.22, chamferRadius: 0.04), legs, 0, 0.36)
+            _ = part(SCNBox(width: 0.44, height: 0.62, length: 0.28, chamferRadius: 0.05), top, 0, 1.02)
+            if let stripe {
+                _ = part(SCNBox(width: 0.45, height: 0.08, length: 0.29, chamferRadius: 0.01), stripe, 0, 0.86)
+            }
+            _ = part(SCNSphere(radius: 0.14), skin, 0, 1.46)
+            _ = part(SCNSphere(radius: 0.19), head, 0, 1.54)
+            for sx in [-1.0, 1.0] as [CGFloat] {
+                let arm = part(SCNBox(width: 0.1, height: 0.55, length: 0.1, chamferRadius: 0.03), top, sx * 0.28, armsUp ? 1.45 : 0.98)
+                if armsUp { arm.eulerAngles = v3(0, 0, -sx * 0.25) }
+            }
             n.position = p
             return n
         }
-        crew.addChildNode(person(at: v3(dir * (w * 0.5 + 2.4), 0, l * 0.04)))
-        crew.addChildNode(person(at: v3(dir * (w * 0.5 + 1.0), 0, -l * 0.28)))
-        crew.addChildNode(person(at: v3(dir * (w * 0.5 + 1.2), 0, l * 0.30)))
-        // Manguera tendida desde el camión hasta el bombero
-        let hoseGeo = SCNBox(width: 2.4, height: 0.12, length: 0.12, chamferRadius: 0.05)
-        hoseGeo.materials = [mat(SKColor(red: 0.95, green: 0.78, blue: 0.12, alpha: 1), shiny: 0.3)]
-        let hose = SCNNode(geometry: hoseGeo)
-        hose.position = v3(dir * (w * 0.5 + 1.2), 0.08, l * 0.04)
-        crew.addChildNode(hose)
+        let x1 = dir * (w * 0.5 + 1.2)
+        switch service {
+        case 0:
+            // Dos sanitarios con una camilla hacia la puerta del hospital
+            crew.addChildNode(person(at: v3(dir * (w * 0.5 + 2.8), 0, -l * 0.18), top: lime, stripe: grey, legs: navy, head: hair))
+            crew.addChildNode(person(at: v3(dir * (w * 0.5 + 2.8), 0, l * 0.22), top: lime, stripe: grey, legs: navy, head: hair))
+            let bed = SCNNode(geometry: SCNBox(width: 0.8, height: 0.12, length: 1.9, chamferRadius: 0.04))
+            bed.geometry?.materials = [white]
+            bed.position = v3(dir * (w * 0.5 + 2.8), 0.82, l * 0.02)
+            crew.addChildNode(bed)
+            let blanket = SCNNode(geometry: SCNBox(width: 0.7, height: 0.14, length: 1.1, chamferRadius: 0.05))
+            blanket.geometry?.materials = [mat(SKColor(red: 0.2, green: 0.45, blue: 0.85, alpha: 1), shiny: 0.2)]
+            blanket.position = v3(dir * (w * 0.5 + 2.8), 0.95, l * 0.06)
+            crew.addChildNode(blanket)
+            for lz in [-0.7, 0.7] as [CGFloat] {
+                let leg = SCNNode(geometry: SCNBox(width: 0.7, height: 0.8, length: 0.06, chamferRadius: 0))
+                leg.geometry?.materials = [grey]
+                leg.position = v3(dir * (w * 0.5 + 2.8), 0.4, l * 0.02 + lz)
+                crew.addChildNode(leg)
+            }
+        case 1:
+            // Dos agentes con un detenido con las manos arriba
+            crew.addChildNode(person(at: v3(x1, 0, -l * 0.25), top: navy, stripe: white, legs: navy, head: navy))
+            crew.addChildNode(person(at: v3(x1 + dir * 1.8, 0, l * 0.10), top: navy, stripe: white, legs: navy, head: navy))
+            crew.addChildNode(person(at: v3(x1 + dir * 0.9, 0, l * 0.0), top: orange, stripe: nil, legs: grey, head: hair, armsUp: true))
+        default:
+            crew.addChildNode(person(at: v3(dir * (w * 0.5 + 2.4), 0, l * 0.04), top: navy, stripe: yellow, legs: navy, head: redHelmet))
+            crew.addChildNode(person(at: v3(dir * (w * 0.5 + 1.0), 0, -l * 0.28), top: navy, stripe: yellow, legs: navy, head: redHelmet))
+            crew.addChildNode(person(at: v3(dir * (w * 0.5 + 1.2), 0, l * 0.30), top: navy, stripe: yellow, legs: navy, head: redHelmet))
+            // Manguera tendida desde el camión hasta el bombero
+            let hoseGeo = SCNBox(width: 2.4, height: 0.12, length: 0.12, chamferRadius: 0.05)
+            hoseGeo.materials = [mat(SKColor(red: 0.95, green: 0.78, blue: 0.12, alpha: 1), shiny: 0.3)]
+            let hose = SCNNode(geometry: hoseGeo)
+            hose.position = v3(dir * (w * 0.5 + 1.2), 0.08, l * 0.04)
+            crew.addChildNode(hose)
+        }
         return crew
     }
 
@@ -1769,7 +1808,7 @@ final class Renderer3D: ObservableObject {
             let dir: CGFloat = s.landmarkSide < 0 ? -1 : 1
             let cw = c.w * k, cl = c.l * k
             if c.crew && node.childNode(withName: "crew", recursively: false) == nil {
-                node.addChildNode(buildFirefighters(dir: dir, w: cw, l: cl))
+                node.addChildNode(buildCrew(service: c.service, dir: dir, w: cw, l: cl))
             }
             let sprayNode = node.childNode(withName: "spray", recursively: false)
             if c.spray && sprayNode == nil {

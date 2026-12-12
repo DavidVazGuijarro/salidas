@@ -1130,7 +1130,8 @@ final class GameScene: SKScene {
         }
         // Los bomberos se salen de la carretera junto al incendio y apagan el fuego con las mangueras.
         let pp = pv.node.position
-        if pv.service == 2 && !pv.parked && landmark == 1 && !pv.hit
+        let wantLandmark = pv.service == 2 ? 1 : (pv.service == 0 ? 2 : 3)
+        if !pv.parked && landmark == wantLandmark && !pv.hit
             && pp.y > p.y + player.size.height && pp.y > landmarkY - laneW * 7 && pp.y < landmarkY - laneW * 2 {
             let tx = laneX(landmarkSide > 0 ? 5 : -2)
             let lo = min(pp.x, tx) - laneW * 0.9, hi = max(pp.x, tx) + laneW * 0.9
@@ -1143,7 +1144,8 @@ final class GameScene: SKScene {
                 pv.parkT = 0
                 engine?.stopSiren()
                 emit(.siren(nil))
-                floatText("¡Bomberos en el incendio!", at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
+                let arrival = ["¡La ambulancia llega al hospital!", "¡Policía en la comisaría!", "¡Bomberos en el incendio!"][pv.service]
+                floatText(arrival, at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
                           color: SKColor(red: 1, green: 0.55, blue: 0.2, alpha: 1), fontSize: 20)
             }
         }
@@ -1154,10 +1156,18 @@ final class GameScene: SKScene {
             pv.node.position.x += (tx - pv.node.position.x) * min(1, CGFloat(dt) * 1.4)
             let ty = landmarkY - laneW * 2.0
             pv.node.position.y += -rel * b + rel * 1.45 * (1 - b) + (ty - pv.node.position.y) * min(1, CGFloat(dt) * 1.5) * b
-            if pv.parkT > 1.5 && landmarkFire > 0 {
+            if pv.service == 2 && pv.parkT > 1.5 && landmarkFire > 0 {
                 landmarkFire = max(0, landmarkFire - CGFloat(dt) / 6)
             }
-            if landmarkFire <= 0 && !fireDoused {
+            if pv.service != 2 && pv.parkT > 2.5 && !fireDoused {
+                // Ambulancia: el paciente ingresa; policía: el sospechoso queda detenido.
+                fireDoused = true
+                score += 100
+                floatText(pv.service == 0 ? "¡Paciente ingresado! +100" : "¡Sospechoso detenido! +100",
+                          at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
+                          color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
+            }
+            if pv.service == 2 && landmarkFire <= 0 && !fireDoused {
                 fireDoused = true
                 score += 100
                 floatText("¡Incendio apagado! +100", at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
@@ -2731,7 +2741,7 @@ extension GameScene {
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
                            flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, style: v.style,
-                                  spray: v.parked && v.parkT > 1 && landmarkFire > 0, crew: v.parked && v.parkT > 0.8, signal: v.warn > 0 ? v.swerveDir : 0)
+                                  spray: v.service == 2 && v.parked && v.parkT > 1 && landmarkFire > 0, crew: v.parked && v.parkT > 0.8, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         if chaserOn {
             s.cars.append(Snapshot3D.Car(id: ObjectIdentifier(chaser), x: chaser.position.x, y: chaser.position.y,
