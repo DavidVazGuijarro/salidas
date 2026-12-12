@@ -802,11 +802,12 @@ final class GameScene: SKScene {
                 emit(.banner("Carril reabierto", .good))
             }
         }
-        var order = [0, 1, 2, 3].filter { $0 != closedLane }
+        let closedNow: Int = closedLane ?? -1
+        var order: [Int] = [0, 1, 2, 3].filter { $0 != closedNow }
         order.shuffle(using: &rng)
         blockedCount = min(blockedCount, order.count - 1)
         var blocked = Set(order.prefix(blockedCount))
-        var free = Set(order).subtracting(blocked)
+        var free: Set<Int> = Set(order).subtracting(blocked)
 
         let reachable = free.contains { lane in prevFree.contains { abs($0 - lane) <= 1 } }
         if !reachable {
