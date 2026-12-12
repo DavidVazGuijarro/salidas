@@ -103,8 +103,6 @@ enum AchievementCatalog {
                     symbol: "truck.box.fill") { ($0.bosses ?? 0) >= 1 },
         Achievement(id: "jefe10", name: "Cazajefes", detail: "Supera a 10 jefes de tramo.",
                     symbol: "crown.fill") { ($0.bosses ?? 0) >= 10 },
-        Achievement(id: "agachar", name: "Bajo el pórtico", detail: "Pasa agachado bajo 20 pórticos.",
-                    symbol: "arrow.down.to.line") { ($0.ducks ?? 0) >= 20 },
         Achievement(id: "combo20", name: "Racha perfecta", detail: "Encadena un combo de 20.",
                     symbol: "flame.circle.fill") { ($0.bestCombo ?? 0) >= 20 },
         Achievement(id: "reto1", name: "Reto aceptado", detail: "Supera la puntuación de un reto.",

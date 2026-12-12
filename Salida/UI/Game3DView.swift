@@ -30,7 +30,7 @@ struct Game3DView: View {
                     .contentShape(Rectangle())
                     .gesture(controls(width: geo.size.width))
                     .accessibilityLabel("Zona de juego")
-                    .accessibilityHint("Desliza a los lados para cambiar de carril, hacia arriba para saltar y hacia abajo para agacharte")
+                    .accessibilityHint("Desliza a los lados para cambiar de carril")
             }
             .onChange(of: session.paused) { _, paused in
                 renderer.setPaused(paused)
@@ -50,13 +50,7 @@ struct Game3DView: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 let threshold = CGFloat(swipe)
-                if dy < -threshold && abs(dy) > abs(dx) {
-                    fired = true
-                    session.scene.requestJump()
-                } else if dy > threshold && abs(dy) > abs(dx) {
-                    fired = true
-                    session.scene.requestDuck()
-                } else if abs(dx) > threshold {
+                if abs(dx) > threshold && abs(dx) >= abs(dy) {
                     fired = true
                     session.scene.requestMove(dx < 0 ? -1 : 1)
                 }

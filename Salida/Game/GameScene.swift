@@ -202,6 +202,10 @@ final class GameScene: SKScene {
     private var exitNumber = 3
     /// 1 = carril de salida a la derecha, -1 = a la izquierda (ocupa el carril 0).
     private var exitSide = 1
+    /// La salida lleva a una gasolinera: repara una vida.
+    private var exitStation = false
+    /// Hora punta: tiempo restante con puntos x2.
+    private var rushTime = 0.0
 
     private var hudAcc = 0.0
     private var lastScore = -1
@@ -247,8 +251,6 @@ final class GameScene: SKScene {
         buildStreaks()
 
         GamepadInput.shared.onMove = { [weak self] delta in self?.requestMove(delta) }
-        GamepadInput.shared.onJump = { [weak self] in self?.requestJump() }
-        GamepadInput.shared.onDuck = { [weak self] in self?.requestDuck() }
         GamepadInput.shared.start()
         if soundOn {
             let sound = EngineSound()
@@ -674,7 +676,7 @@ final class GameScene: SKScene {
         collisions(dt)
         comboLogic(dt)
 
-        if doubleTime > 0 { score += max(0, score - scoreBefore) }
+        if doubleTime > 0 || rushTime > 0 { score += max(0, score - scoreBefore) }
         engine?.setIntensity(Double(roadSpeed / unit) / 950)
         hudTick(dt)
     }
@@ -788,6 +790,7 @@ final class GameScene: SKScene {
         let level = stage
         // Más tráfico: filas más juntas y casi siempre dos coches por fila.
         var gap = max(laneW * 2.9, (330 - CGFloat(min(level, 10)) * 16) * unit)
+        if rushTime > 0 { gap = max(laneW * 2.6, gap * 0.78) }
         gap = max(gap, 0.5 * roadSpeed * closing)
         rowThreshold = gap
 
@@ -907,17 +910,17 @@ final class GameScene: SKScene {
                 emit(.banner("Carril cerrado por obras", .info))
             }
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
-            if sRoll < 0.10 && level >= 1 && hazardLane == nil && !bossPlaced {
-                placeHazard(kind: .gantry, lane: 2, gap: gap)
-                emit(.banner("Pórtico bajo: agáchate o salta", .info))
-                rowsSinceSpecial = 0
-            } else if sRoll >= 0.10 && sRoll < 0.20 && !lanes.isEmpty {
+            if sRoll >= 0.10 && sRoll < 0.20 && !lanes.isEmpty {
                 placeHazard(kind: .toll, lane: lanes[min(lanes.count - 1, Int(sLane * Double(lanes.count)))], gap: gap)
                 rowsSinceSpecial = 0
             } else if sRoll >= 0.20 && sRoll < 0.28 && level >= 2 {
                 worksRows = 3
                 rowsSinceSpecial = 0
                 emit(.banner("Obras: sigue el desvío", .info))
+            } else if sRoll >= 0.34 && sRoll < 0.40 && level >= 1 && rushTime <= 0 && exitNode == nil {
+                rushTime = 12
+                rowsSinceSpecial = 0
+                emit(.banner("Hora punta: tráfico denso, puntos x2", .good))
             }
         }
     }
@@ -978,7 +981,7 @@ final class GameScene: SKScene {
             let vp = v.node.position
             if v.swerveDir != 0 && !v.didSwerve && v.warn <= 0 && !v.swerving
                 && vp.y - p.y < laneW * 7 && vp.y - p.y > laneW * 2.5 {
-                v.warn = 0.65
+                v.warn = 1.1
             }
             if v.warn > 0 {
                 v.warn -= dt
@@ -1021,6 +1024,8 @@ final class GameScene: SKScene {
         exitNumber = 2 + stage * 3 + Int.random(in: 0...2, using: &rng)
         let sideRoll = Double.random(in: 0..<1, using: &rng)
         exitSide = (sideRoll < 0.35 && stage >= 1) ? -1 : 1
+        let stationRoll = Double.random(in: 0..<1, using: &rng)
+        exitStation = stationRoll < 0.25 && stage >= 1
         closedLane = nil
         closeRows = 0
         let left = exitSide < 0
@@ -1074,7 +1079,7 @@ final class GameScene: SKScene {
         node.addChild(makeExitSign())
         world.addChild(node)
         exitNode = node
-        emit(.banner("Salida \(exitNumber): carril \(left ? "izquierdo" : "derecho")", .info))
+        emit(.banner("\(exitStation ? "Gasolinera" : "Salida") \(exitNumber): carril \(left ? "izquierdo" : "derecho")", .info))
     }
 
     private func arrowPath(size s: CGFloat) -> CGPath {
@@ -1121,7 +1126,7 @@ final class GameScene: SKScene {
         root.addChild(panel)
 
         let label = SKLabelNode(fontNamed: "Helvetica-Bold")
-        label.text = "SALIDA \(exitNumber)"
+        label.text = exitStation ? "GASOLINERA" : "SALIDA \(exitNumber)"
         label.fontSize = laneW * 0.30
         label.fontColor = SKColor.white
         label.verticalAlignmentMode = .center
@@ -1165,7 +1170,16 @@ final class GameScene: SKScene {
             let bonus = 500 + stage * 100
             score += Double(bonus)
             coinsEarned += 20 + stage * 5
-            emit(.banner("Salida tomada  +\(bonus)", .good))
+            if exitStation {
+                if lives < maxLives {
+                    lives += 1
+                    emit(.lives(lives))
+                }
+                coinsEarned += 15
+                emit(.banner("Gasolinera: coche reparado  +\(bonus)", .good))
+            } else {
+                emit(.banner("Salida tomada  +\(bonus)", .good))
+            }
             haptic(heavy: false)
             engine?.play(.exit)
             nextStage()
@@ -1408,12 +1422,6 @@ final class GameScene: SKScene {
         return sin(Double.pi * min(1, airElapsed / airDuration)) > 0.35
     }
 
-    func requestJump() {
-        guard running, !finished, !dying, !isPaused, !airborne, duckTime <= 0, jumpCooldown <= 0 else { return }
-        onAction?(1)
-        startJump(big: false)
-    }
-
     /// Aceite o agua: el coche pierde agarre y, además, el derrape lo saca de su carril.
     private func skid(_ time: Double) {
         slipTime = time
@@ -1421,15 +1429,6 @@ final class GameScene: SKScene {
         slipPushDir = Bool.random() ? 1 : -1
         if targetLane <= 0 { slipPushDir = 1 }
         if targetLane >= 3 { slipPushDir = -1 }
-    }
-
-    /// Agacharse: se pasa bajo los pórticos bajos durante un instante.
-    func requestDuck() {
-        guard running, !finished, !dying, !isPaused, !airborne, duckTime <= 0, duckCooldown <= 0 else { return }
-        duckTime = 0.85
-        duckCooldown = 1.1
-        onAction?(2)
-        haptic(heavy: false)
     }
 
     /// Saltarse la cámara lenta de la muerte.
@@ -1606,26 +1605,6 @@ final class GameScene: SKScene {
 
     private func hit(_ h: Hazard) {
         let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
-        if h.kind == .gantry {
-            if duckTime > 0 {
-                ducksDone += 1
-                score += 60
-                combo += 1
-                comboTimer = 4
-                emit(.combo(combo, 1))
-                floatText("¡Por debajo! +60", at: at, color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 22)
-                engine?.play(.coin)
-            } else if airborne && jumpFactor > 0.3 {
-                score += 30
-                floatText("¡Salto! +30", at: at, color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
-            } else if turboTime > 0 || invulnerable > 0 {
-                score += 30
-            } else {
-                floatText("¡Pórtico!", at: at, color: SKColor(red: 1, green: 0.5, blue: 0.4, alpha: 1), fontSize: 22)
-                hurt()
-            }
-            return
-        }
         if airborne {
             guard h.kind != .ramp else { return }
             score += 30
@@ -1779,6 +1758,10 @@ final class GameScene: SKScene {
         magnetTime = max(0, magnetTime - dt)
         turboTime = max(0, turboTime - dt)
         doubleTime = max(0, doubleTime - dt)
+        if rushTime > 0 {
+            rushTime -= dt
+            if rushTime <= 0 { emit(.banner("Fin de la hora punta", .info)) }
+        }
         if hadTurbo && turboTime == 0 {
             invulnerable = max(invulnerable, 1.0)
         }
@@ -1988,22 +1971,6 @@ final class GameScene: SKScene {
 
     private func dragPress(to point: CGPoint) {
         guard pressActive else { return }
-        // Deslizar hacia arriba = saltar
-        let dy = point.y - pressAnchorY
-        if dy < -laneW * 0.9 {
-            pressMoved = true
-            requestDuck()
-            pressAnchorY = point.y
-            pressAnchorX = point.x
-            return
-        }
-        if dy > laneW * 0.9 {
-            pressMoved = true
-            requestJump()
-            pressAnchorY = point.y
-            pressAnchorX = point.x
-            return
-        }
         let dx = point.x - pressAnchorX
         if abs(dx) > laneW * 0.55 {
             pressMoved = true
@@ -2074,6 +2041,8 @@ struct Snapshot3D {
         let rot: CGFloat
         let emergency: Bool
         let flash: Bool
+        /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
+        let signal: Int
     }
 
     struct Spot {
@@ -2105,6 +2074,7 @@ struct Snapshot3D {
     var exitTop: CGFloat = 0
     var exitNumber = 0
     var exitSide = 1
+    var exitStation = false
     var cars: [Car] = []
     var coins: [Spot] = []
     var ground: [Spot] = []
@@ -2145,13 +2115,14 @@ extension GameScene {
             s.exitTop = exitTop
             s.exitNumber = exitNumber
             s.exitSide = exitSide
+            s.exitStation = exitStation
         }
         s.cars = vehicles.filter { $0.node.parent != nil }.map { v in
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
-                           flash: v.warn > 0)
+                           flash: v.warn > 0, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,

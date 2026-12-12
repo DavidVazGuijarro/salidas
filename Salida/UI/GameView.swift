@@ -75,22 +75,6 @@ struct GameView: View {
             session.scene.requestMove(1)
             return .handled
         }
-        .onKeyPress(.upArrow, phases: .down) { _ in
-            session.scene.requestJump()
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "wW"), phases: .down) { _ in
-            session.scene.requestJump()
-            return .handled
-        }
-        .onKeyPress(.downArrow, phases: .down) { _ in
-            session.scene.requestDuck()
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "sS"), phases: .down) { _ in
-            session.scene.requestDuck()
-            return .handled
-        }
         .onKeyPress(.escape, phases: .down) { _ in
             session.togglePause()
             return .handled
@@ -221,9 +205,8 @@ struct GameView: View {
     // MARK: Tutorial y controles
 
     private func tutorialBubble(_ step: Int) -> some View {
-        let icon = step == 0 ? "arrow.left.and.right" : (step == 1 ? "arrow.up" : "arrow.down")
-        let text = step == 0 ? "Desliza a los lados para cambiar de carril"
-            : (step == 1 ? "Desliza hacia arriba para saltar" : "Desliza hacia abajo para agacharte")
+        let icon = "arrow.left.and.right"
+        let text = step == 0 ? "Desliza a los lados para cambiar de carril" : ""
         return VStack {
             Spacer()
             HStack(spacing: 10) {
@@ -248,8 +231,6 @@ struct GameView: View {
             Spacer()
             HStack(spacing: 12) {
                 padButton("chevron.left", "Carril izquierdo") { session.scene.requestMove(-1) }
-                padButton("arrow.down", "Agacharse") { session.scene.requestDuck() }
-                padButton("arrow.up", "Saltar") { session.scene.requestJump() }
                 padButton("chevron.right", "Carril derecho") { session.scene.requestMove(1) }
             }
             .padding(.bottom, 24)

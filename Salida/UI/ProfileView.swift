@@ -136,7 +136,6 @@ struct ProfileView: View {
             ("eurosign.circle.fill", "Monedas ganadas", "\(d.totalCoins ?? 0)"),
             ("flame.circle.fill", "Mejor combo", "x\(d.bestCombo ?? 0)"),
             ("truck.box.fill", "Jefes superados", "\(d.bosses ?? 0)"),
-            ("arrow.down.to.line", "Pórticos bajados", "\(d.ducks ?? 0)"),
             ("star.fill", "Récord libre", "\(d.best)"),
             ("person.2.fill", "Retos ganados", "\(d.challengesWon ?? 0)")
         ]

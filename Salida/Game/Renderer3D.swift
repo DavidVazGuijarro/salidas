@@ -64,6 +64,9 @@ final class Renderer3D: ObservableObject {
     private var camRoll: CGFloat = 0
     private var baseSky = RGB(0.6, 0.78, 0.94)
     private var baseAmbient: CGFloat = 620
+    /// Rayos durante la lluvia: cuenta atrás hasta el siguiente y brillo actual.
+    private var lightningIn: Double = 6
+    private var lightningAmt: CGFloat = 0
     private var baseSun: CGFloat = 850
     private var baseFogStart: CGFloat = 30
     private var baseFogEnd: CGFloat = 72
@@ -479,7 +482,16 @@ final class Renderer3D: ObservableObject {
         scene.fogColor = sky.sk
         scene.fogStartDistance = baseFogStart * (0.55 + 0.45 * day)
         scene.fogEndDistance = baseFogEnd * (0.65 + 0.35 * day)
-        ambientNode.light?.intensity = baseAmbient * (0.5 + 0.5 * day) * (1 - 0.55 * tunnelAmt)
+        if weatherNow == .rain {
+            lightningIn -= 1.0 / 60
+            if lightningIn <= 0 {
+                lightningAmt = 1
+                lightningIn = Double.random(in: 7...16)
+            }
+        }
+        lightningAmt = max(0, lightningAmt - 0.06)
+        let bolt = lightningAmt * (Int(lightningAmt * 10) % 2 == 0 ? 1 : 0.35)
+        ambientNode.light?.intensity = baseAmbient * (0.5 + 0.5 * day) * (1 - 0.55 * tunnelAmt) + 1600 * bolt
         sunNode.light?.intensity = baseSun * day * (1 - 0.85 * tunnelAmt)
         headSpot.intensity = (day < 0.45 || weatherNow == .night) ? 3800 : 0
         skyRoot.opacity = day * (1 - tunnelAmt)
@@ -620,17 +632,23 @@ final class Renderer3D: ObservableObject {
                 wheel.position = v3(0, 0.42, z)
                 root.addChildNode(wheel)
             }
-            // Destello de faros: avisa de que se va a cambiar de carril
-            let flashMat = SCNMaterial()
-            flashMat.lightingModel = .constant
-            flashMat.diffuse.contents = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
-            flashMat.emission.contents = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
-            let flash = SCNNode(geometry: SCNBox(width: w * 1.8, height: 0.9, length: 0.05, chamferRadius: 0.25))
-            flash.geometry?.materials = [flashMat]
-            flash.position = v3(0, 1.0, -l / 2 - 0.2)
-            flash.name = "flash"
-            flash.isHidden = true
-            root.addChildNode(flash)
+            // Intermitentes: lámparas naranjas pequeñas, delante y detrás, en el lado al que va a girar
+            let amber = SKColor(red: 1, green: 0.62, blue: 0.05, alpha: 1)
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let group = SCNNode()
+                group.name = "sig\(Int(side))"
+                group.isHidden = true
+                for (x, y, z) in [(w * 0.58, 1.3, -l * 0.30), (w * 0.30, 1.0, l * 0.42)] as [(CGFloat, CGFloat, CGFloat)] {
+                    let lamp = SCNNode(geometry: SCNBox(width: 0.2, height: 0.16, length: 0.12, chamferRadius: 0.04))
+                    lamp.geometry?.materials = [mat(amber, shiny: 0.8, emission: amber)]
+                    lamp.position = v3(side * x, y, z)
+                    group.addChildNode(lamp)
+                    let halo = glowSprite(amber, size: 1.1)
+                    halo.position = v3(side * x, y, z)
+                    group.addChildNode(halo)
+                }
+                root.addChildNode(group)
+            }
             wheelZs = []
         }
 
@@ -661,19 +679,38 @@ final class Renderer3D: ObservableObject {
 
         // Luces de emergencia (ambulancia)
         if emergency {
-            for (i, col) in [SKColor(red: 1, green: 0.1, blue: 0.1, alpha: 1), SKColor(red: 0.15, green: 0.35, blue: 1, alpha: 1)].enumerated() {
-                let bar = SCNNode(geometry: SCNBox(width: w * 0.38, height: 0.22, length: 0.4, chamferRadius: 0.05))
-                let m = SCNMaterial()
-                m.lightingModel = .constant
-                m.diffuse.contents = col
-                m.emission.contents = col
-                bar.geometry?.materials = [m]
-                bar.position = v3((i == 0 ? -1 : 1) * w * 0.22, 2.7, -l * 0.30)
-                let on = SCNAction.fadeOpacity(to: 1, duration: 0.18)
-                let off = SCNAction.fadeOpacity(to: 0.1, duration: 0.18)
-                bar.opacity = i == 0 ? 1 : 0.1
-                bar.runAction(.repeatForever(.sequence(i == 0 ? [off, on] : [on, off])))
-                root.addChildNode(bar)
+            // Barra de luces pegada al techo: dos celdas rojas y dos azules que destellan por turnos (doble destello).
+            let roofY: CGFloat = 2.06
+            let base = SCNNode(geometry: SCNBox(width: w * 0.74, height: 0.1, length: 0.36, chamferRadius: 0.03))
+            base.geometry?.materials = [mat(SKColor(white: 0.08, alpha: 1), shiny: 0.5)]
+            base.position = v3(0, roofY + 0.05, -l * 0.12)
+            root.addChildNode(base)
+            let colors = [SKColor(red: 1, green: 0.08, blue: 0.08, alpha: 1), SKColor(red: 0.1, green: 0.35, blue: 1, alpha: 1)]
+            for (i, col) in colors.enumerated() {
+                let sign: CGFloat = i == 0 ? -1 : 1
+                let dim = SKColor(red: i == 0 ? 0.25 : 0.03, green: 0.03, blue: i == 0 ? 0.03 : 0.3, alpha: 1)
+                let lit = SCNNode()
+                for cell in 0..<2 {
+                    let x = sign * w * (0.09 + 0.19 * CGFloat(cell))
+                    let off = SCNNode(geometry: SCNBox(width: w * 0.17, height: 0.12, length: 0.3, chamferRadius: 0.03))
+                    off.geometry?.materials = [mat(dim, shiny: 0.8)]
+                    off.position = v3(x, roofY + 0.14, -l * 0.12)
+                    root.addChildNode(off)
+                    let on = SCNNode(geometry: SCNBox(width: w * 0.17, height: 0.12, length: 0.3, chamferRadius: 0.03))
+                    on.geometry?.materials = [mat(col, shiny: 0.8, emission: col)]
+                    on.position = off.position
+                    lit.addChildNode(on)
+                }
+                let halo = glowSprite(col, size: 3.2)
+                halo.position = v3(sign * w * 0.19, roofY + 0.3, -l * 0.12)
+                lit.addChildNode(halo)
+                lit.isHidden = i != 0
+                let pulse = SCNAction.sequence([.unhide(), .wait(duration: 0.07), .hide(), .wait(duration: 0.07),
+                                                .unhide(), .wait(duration: 0.07), .hide(), .wait(duration: 0.35)])
+                let delayed = SCNAction.sequence([SCNAction.wait(duration: 0.315), pulse])
+                let loop: SCNAction = i == 0 ? pulse : delayed
+                lit.runAction(SCNAction.repeatForever(loop))
+                root.addChildNode(lit)
             }
         }
 
@@ -692,6 +729,24 @@ final class Renderer3D: ObservableObject {
         blobNode.name = "blob"
         root.addChildNode(blobNode)
         return root
+    }
+
+    /// Resplandor suave que siempre mira a la cámara (luces de emergencia, intermitentes).
+    private func glowSprite(_ color: SKColor, size: CGFloat) -> SCNNode {
+        let plane = SCNPlane(width: size, height: size)
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.diffuse.contents = color
+        m.transparent.contents = cached("blob") { TextureFactory.glowImage() }
+        m.blendMode = .add
+        m.writesToDepthBuffer = false
+        m.isDoubleSided = true
+        plane.materials = [m]
+        let node = SCNNode(geometry: plane)
+        let bb = SCNBillboardConstraint()
+        bb.freeAxes = .all
+        node.constraints = [bb]
+        return node
     }
 
     private func buildCoin() -> SCNNode {
@@ -1065,8 +1120,11 @@ final class Renderer3D: ObservableObject {
                 carNodes[c.id] = node
             }
             node.position = v3(wx(c.x), 0, wz(c.y))
-            if c.kind == .bike, let fl = node.childNode(withName: "flash", recursively: false) {
-                fl.isHidden = !(c.flash && Int(Date().timeIntervalSinceReferenceDate * 12) % 2 == 0)
+            if c.kind == .bike {
+                let blinkOn = Int(Date().timeIntervalSinceReferenceDate * 3.4) % 2 == 0
+                for dir in [-1, 1] {
+                    node.childNode(withName: "sig\(dir)", recursively: false)?.isHidden = !(c.signal == dir && blinkOn)
+                }
             }
             node.opacity = c.alpha
             node.eulerAngles = v3(0, c.rot, 0)
@@ -1160,7 +1218,7 @@ final class Renderer3D: ObservableObject {
             return
         }
         let side: CGFloat = s.exitSide < 0 ? -1 : 1
-        let builtKey = s.exitNumber * 10 + (s.exitSide < 0 ? 1 : 0)
+        let builtKey = s.exitNumber * 100 + (s.exitSide < 0 ? 10 : 0) + (s.exitStation ? 1 : 0)
         if exitRoot == nil || exitBuiltFor != builtKey {
             exitRoot?.removeFromParentNode()
             let root = SCNNode()
@@ -1207,7 +1265,7 @@ final class Renderer3D: ObservableObject {
                                               emission: SKColor(red: 0, green: 0.18, blue: 0.10, alpha: 1))]
             panel.position = v3(side * laneUnits * 1.0, 6.2, 0.25)
             root.addChildNode(panel)
-            let label = textNode("SALIDA \(s.exitNumber)", color: SKColor.white, size: 1.45)
+            let label = textNode(s.exitStation ? "GASOLINERA" : "SALIDA \(s.exitNumber)", color: SKColor.white, size: s.exitStation ? 1.2 : 1.45)
             label.position = v3(side * laneUnits * 1.0, 6.2, 0.45)
             root.addChildNode(label)
 

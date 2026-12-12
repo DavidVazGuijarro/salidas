@@ -24,7 +24,7 @@ final class GameSession: ObservableObject {
     @Published var paused = false
     @Published var result: RunResult?
     @Published var weather: Weather = .clear
-    /// Paso del tutorial: 0 moverse, 1 saltar, 2 agacharse (nil = sin tutorial).
+    /// Paso del tutorial: 0 moverse (nil = sin tutorial).
     @Published var tutorial: Int?
     private var tutorialCount = 0
 
@@ -74,7 +74,7 @@ final class GameSession: ObservableObject {
         tutorialCount += 1
         if tutorialCount >= (step == 0 ? 3 : 1) {
             tutorialCount = 0
-            tutorial = step == 2 ? nil : step + 1
+            tutorial = nil
         }
     }
 

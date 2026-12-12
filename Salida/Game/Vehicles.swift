@@ -37,7 +37,7 @@ enum CarAbility: String, Hashable {
         case .none: return ""
         case .heavy: return "Arrasa conos y aceite sin perder velocidad."
         case .lucky: return "Los potenciadores duran un 40 % más."
-        case .jumper: return "Saltos más largos y las rampas dan el doble de puntos."
+        case .jumper: return "Las rampas lo lanzan más lejos y dan el doble de puntos."
         }
     }
 }
@@ -98,7 +98,7 @@ enum CarCatalog {
                 kind: .car, body: RGB(0.10, 0.78, 0.74), accent: RGB(0.98, 0.98, 1.0),
                 price: 6200, handling: 1.3, lives: 4, comboBonus: 1.1, ability: .lucky),
         CarSpec(id: "saltarin", name: "Saltarín",
-                detail: "Saltos más largos y las rampas dan el doble de puntos.",
+                detail: "Las rampas lo lanzan más lejos y dan el doble de puntos.",
                 kind: .car, body: RGB(0.96, 0.36, 0.56), accent: RGB(0.14, 0.14, 0.17),
                 price: 7500, handling: 1.25, lives: 4, comboBonus: 1.1, ability: .jumper)
     ]
