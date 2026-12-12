@@ -200,6 +200,8 @@ final class GameScene: SKScene {
     private var exitTop: CGFloat = 0
     private var exitOpen = false
     private var exitNumber = 3
+    /// 1 = carril de salida a la derecha, -1 = a la izquierda (ocupa el carril 0).
+    private var exitSide = 1
 
     private var hudAcc = 0.0
     private var lastScore = -1
@@ -802,7 +804,8 @@ final class GameScene: SKScene {
                 emit(.banner("Carril reabierto", .good))
             }
         }
-        let closedNow: Int = closedLane ?? -1
+        // En una salida por la izquierda el carril 0 queda libre de tráfico.
+        let closedNow: Int = (exitNode != nil && exitSide < 0) ? 0 : (closedLane ?? -1)
         var order: [Int] = [0, 1, 2, 3].filter { $0 != closedNow }
         order.shuffle(using: &rng)
         blockedCount = min(blockedCount, order.count - 1)
@@ -896,7 +899,7 @@ final class GameScene: SKScene {
                 }
             }
         } else if rowsSinceSpecial >= 5 {
-            if sRoll >= 0.28 && sRoll < 0.34 && level >= 1 && closedLane == nil {
+            if sRoll >= 0.28 && sRoll < 0.34 && level >= 1 && closedLane == nil && exitNode == nil {
                 let edge = sLane < 0.5 ? 0 : 3
                 closedLane = edge
                 closeRows = 6
@@ -1016,6 +1019,11 @@ final class GameScene: SKScene {
 
     private func spawnExit() {
         exitNumber = 2 + stage * 3 + Int.random(in: 0...2, using: &rng)
+        let sideRoll = Double.random(in: 0..<1, using: &rng)
+        exitSide = (sideRoll < 0.35 && stage >= 1) ? -1 : 1
+        closedLane = nil
+        closeRows = 0
+        let left = exitSide < 0
         let style = currentStyle
 
         let node = SKNode()
@@ -1024,7 +1032,7 @@ final class GameScene: SKScene {
         exitBottom = 1000 * unit
         let length = 1300 * unit
         exitTop = exitBottom + length
-        let laneLeft = roadLeft + laneW * 4
+        let laneLeft = left ? roadLeft : roadLeft + laneW * 4
 
         // Asfalto del carril de salida (tapa el arcén y su línea)
         let strip = SKSpriteNode(color: style.asphalt.sk, size: CGSize(width: laneW + 3 * unit, height: length))
@@ -1038,7 +1046,7 @@ final class GameScene: SKScene {
         while y < exitTop - period * 0.5 {
             let d = SKSpriteNode(color: SKColor(white: 1, alpha: 0.85), size: CGSize(width: 3 * unit, height: laneW * 0.55))
             d.anchorPoint = CGPoint(x: 0.5, y: 0)
-            d.position = CGPoint(x: laneLeft, y: y)
+            d.position = CGPoint(x: left ? roadLeft + laneW : laneLeft, y: y)
             d.zPosition = 1
             node.addChild(d)
             y += period
@@ -1049,7 +1057,7 @@ final class GameScene: SKScene {
         y = exitBottom + laneW * 0.8
         while y < exitTop - laneW {
             let c = SKSpriteNode(texture: chevron, size: CGSize(width: laneW * 0.5, height: laneW * 0.35))
-            c.position = CGPoint(x: laneX(4), y: y)
+            c.position = CGPoint(x: laneX(left ? 0 : 4), y: y)
             c.alpha = 0.85
             c.zPosition = 1
             node.addChild(c)
@@ -1066,7 +1074,7 @@ final class GameScene: SKScene {
         node.addChild(makeExitSign())
         world.addChild(node)
         exitNode = node
-        emit(.banner("Salida \(exitNumber): carril derecho", .info))
+        emit(.banner("Salida \(exitNumber): carril \(left ? "izquierdo" : "derecho")", .info))
     }
 
     private func arrowPath(size s: CGFloat) -> CGPath {
@@ -1100,7 +1108,8 @@ final class GameScene: SKScene {
         }
 
         let panelSize = CGSize(width: laneW * 3.1, height: laneW * 0.95)
-        let cx = roadLeft + laneW * 3.45
+        let left = exitSide < 0
+        let cx = left ? roadLeft + laneW * 1.55 : roadLeft + laneW * 3.45
         let border = SKSpriteNode(color: SKColor.white, size: CGSize(width: panelSize.width + 6 * unit, height: panelSize.height + 6 * unit))
         border.position = CGPoint(x: cx, y: 0)
         border.zPosition = 1
@@ -1117,14 +1126,14 @@ final class GameScene: SKScene {
         label.fontColor = SKColor.white
         label.verticalAlignmentMode = .center
         label.horizontalAlignmentMode = .center
-        label.position = CGPoint(x: cx - laneW * 0.35, y: 0)
+        label.position = CGPoint(x: left ? cx + laneW * 0.35 : cx - laneW * 0.35, y: 0)
         label.zPosition = 3
         root.addChild(label)
 
         let arrow = SKShapeNode(path: arrowPath(size: laneW * 0.5))
         arrow.fillColor = SKColor.white
         arrow.strokeColor = SKColor.clear
-        arrow.position = CGPoint(x: cx + panelSize.width / 2 - laneW * 0.45, y: 0)
+        arrow.position = CGPoint(x: left ? cx - panelSize.width / 2 + laneW * 0.45 : cx + panelSize.width / 2 - laneW * 0.45, y: 0)
         arrow.zPosition = 3
         root.addChild(arrow)
 
@@ -1139,9 +1148,9 @@ final class GameScene: SKScene {
         ex.position.y -= roadSpeed * dt
         let bottomWorld = ex.position.y + exitBottom
         let topWorld = ex.position.y + exitTop
-        exitOpen = bottomWorld <= playerY + player.size.height * 0.5 && topWorld > playerY
+        exitOpen = exitSide > 0 && bottomWorld <= playerY + player.size.height * 0.5 && topWorld > playerY
         if topWorld <= playerY {
-            resolveExit(success: currentLane == 4)
+            resolveExit(success: currentLane == (exitSide > 0 ? 4 : 0))
         }
     }
 
@@ -2095,6 +2104,7 @@ struct Snapshot3D {
     var exitBottom: CGFloat = 0
     var exitTop: CGFloat = 0
     var exitNumber = 0
+    var exitSide = 1
     var cars: [Car] = []
     var coins: [Spot] = []
     var ground: [Spot] = []
@@ -2134,6 +2144,7 @@ extension GameScene {
             s.exitBottom = exitBottom
             s.exitTop = exitTop
             s.exitNumber = exitNumber
+            s.exitSide = exitSide
         }
         s.cars = vehicles.filter { $0.node.parent != nil }.map { v in
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,

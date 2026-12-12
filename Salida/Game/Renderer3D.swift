@@ -1159,7 +1159,9 @@ final class Renderer3D: ObservableObject {
             exitBuiltFor = -1
             return
         }
-        if exitRoot == nil || exitBuiltFor != s.exitNumber {
+        let side: CGFloat = s.exitSide < 0 ? -1 : 1
+        let builtKey = s.exitNumber * 10 + (s.exitSide < 0 ? 1 : 0)
+        if exitRoot == nil || exitBuiltFor != builtKey {
             exitRoot?.removeFromParentNode()
             let root = SCNNode()
 
@@ -1172,7 +1174,7 @@ final class Renderer3D: ObservableObject {
             strip.materials = [sm]
             let stripNode = SCNNode(geometry: strip)
             stripNode.eulerAngles = v3(-.pi / 2, 0, 0)
-            stripNode.position = v3(laneUnits * 2, 0.06, -(s.exitBottom + s.exitTop) / 2 * k)
+            stripNode.position = v3(side * laneUnits * 2, 0.06, -(s.exitBottom + s.exitTop) / 2 * k)
             root.addChildNode(stripNode)
 
             // Meta verde
@@ -1180,7 +1182,7 @@ final class Renderer3D: ObservableObject {
             gate.materials = [mat(SKColor(red: 0, green: 0.62, blue: 0.40, alpha: 1), shiny: 0.4,
                                   emission: SKColor(red: 0, green: 0.25, blue: 0.15, alpha: 1))]
             let gateNode = SCNNode(geometry: gate)
-            gateNode.position = v3(laneUnits * 2, 0.25, -s.exitTop * k)
+            gateNode.position = v3(side * laneUnits * 2, 0.25, -s.exitTop * k)
             root.addChildNode(gateNode)
 
             // Pórtico con el cartel
@@ -1198,20 +1200,20 @@ final class Renderer3D: ObservableObject {
 
             let border = SCNNode(geometry: SCNBox(width: 9.6, height: 3.0, length: 0.2, chamferRadius: 0.1))
             border.geometry?.materials = [mat(SKColor.white, shiny: 0.3, emission: SKColor(white: 0.25, alpha: 1))]
-            border.position = v3(laneUnits * 1.0, 6.2, 0.1)
+            border.position = v3(side * laneUnits * 1.0, 6.2, 0.1)
             root.addChildNode(border)
             let panel = SCNNode(geometry: SCNBox(width: 9.1, height: 2.5, length: 0.2, chamferRadius: 0.08))
             panel.geometry?.materials = [mat(SKColor(red: 0, green: 0.52, blue: 0.34, alpha: 1), shiny: 0.3,
                                               emission: SKColor(red: 0, green: 0.18, blue: 0.10, alpha: 1))]
-            panel.position = v3(laneUnits * 1.0, 6.2, 0.25)
+            panel.position = v3(side * laneUnits * 1.0, 6.2, 0.25)
             root.addChildNode(panel)
             let label = textNode("SALIDA \(s.exitNumber)", color: SKColor.white, size: 1.45)
-            label.position = v3(laneUnits * 1.0, 6.2, 0.45)
+            label.position = v3(side * laneUnits * 1.0, 6.2, 0.45)
             root.addChildNode(label)
 
             entities.addChildNode(root)
             exitRoot = root
-            exitBuiltFor = s.exitNumber
+            exitBuiltFor = builtKey
         }
         exitRoot?.position = v3(0, 0, wz(ey))
     }
