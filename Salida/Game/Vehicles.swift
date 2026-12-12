@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 enum VehicleKind: String {
-    case car, van, truck
+    case car, van, truck, bike, boss
 
     /// Largo relativo al ancho del vehículo.
     var length: CGFloat {
@@ -10,6 +10,34 @@ enum VehicleKind: String {
         case .car: return 1.9
         case .van: return 2.3
         case .truck: return 3.3
+        case .bike: return 1.5
+        case .boss: return 6.2
+        }
+    }
+
+    /// Ancho relativo al de un coche (la moto es mucho más estrecha).
+    var widthFactor: CGFloat { self == .bike ? 0.5 : 1 }
+}
+
+/// Habilidad propia de algunos coches.
+enum CarAbility: String, Hashable {
+    case none, heavy, lucky, jumper
+
+    var title: String {
+        switch self {
+        case .none: return ""
+        case .heavy: return "Pesado"
+        case .lucky: return "Afortunado"
+        case .jumper: return "Saltarín"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .none: return ""
+        case .heavy: return "Arrasa conos y aceite sin perder velocidad."
+        case .lucky: return "Los potenciadores duran un 40 % más."
+        case .jumper: return "Saltos más largos y las rampas dan el doble de puntos."
         }
     }
 }
@@ -27,6 +55,7 @@ struct CarSpec: Identifiable, Hashable {
     let lives: Int
     /// Multiplica los puntos de los cuasi-choques.
     let comboBonus: Double
+    var ability: CarAbility = .none
 }
 
 enum CarCatalog {
@@ -59,7 +88,19 @@ enum CarCatalog {
         CarSpec(id: "relampago", name: "Relámpago",
                 detail: "El más ágil y el que más puntúa los combos.",
                 kind: .car, body: RGB(0.55, 0.22, 0.95), accent: RGB(0.98, 0.98, 1.0),
-                price: 4500, handling: 1.6, lives: 2, comboBonus: 1.4)
+                price: 4500, handling: 1.6, lives: 2, comboBonus: 1.4),
+        CarSpec(id: "excavadora", name: "Excavadora",
+                detail: "Pesada: arrasa conos y aceite sin perder velocidad.",
+                kind: .van, body: RGB(0.98, 0.74, 0.10), accent: RGB(0.15, 0.15, 0.17),
+                price: 5200, handling: 0.8, lives: 4, comboBonus: 0.9, ability: .heavy),
+        CarSpec(id: "cometa", name: "Cometa",
+                detail: "Afortunado: los potenciadores duran un 40 % más.",
+                kind: .car, body: RGB(0.10, 0.78, 0.74), accent: RGB(0.98, 0.98, 1.0),
+                price: 6200, handling: 1.3, lives: 3, comboBonus: 1.1, ability: .lucky),
+        CarSpec(id: "saltarin", name: "Saltarín",
+                detail: "Saltos más largos y las rampas dan el doble de puntos.",
+                kind: .car, body: RGB(0.96, 0.36, 0.56), accent: RGB(0.14, 0.14, 0.17),
+                price: 7500, handling: 1.25, lives: 3, comboBonus: 1.1, ability: .jumper)
     ]
 
     static func spec(_ id: String) -> CarSpec {

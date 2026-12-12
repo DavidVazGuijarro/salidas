@@ -9,6 +9,7 @@ struct Game3DView: View {
     @ObservedObject var session: GameSession
     @StateObject private var renderer: Renderer3D
     @State private var fired = false
+    @AppStorage("salida.swipe") private var swipe = 22.0
 
     init(session: GameSession) {
         self.session = session
@@ -29,7 +30,7 @@ struct Game3DView: View {
                     .contentShape(Rectangle())
                     .gesture(controls(width: geo.size.width))
                     .accessibilityLabel("Zona de juego")
-                    .accessibilityHint("Desliza a los lados para cambiar de carril y hacia arriba para saltar")
+                    .accessibilityHint("Desliza a los lados para cambiar de carril, hacia arriba para saltar y hacia abajo para agacharte")
             }
             .onChange(of: session.paused) { _, paused in
                 renderer.setPaused(paused)
@@ -48,10 +49,13 @@ struct Game3DView: View {
                 guard !fired else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
-                let threshold: CGFloat = 22
+                let threshold = CGFloat(swipe)
                 if dy < -threshold && abs(dy) > abs(dx) {
                     fired = true
                     session.scene.requestJump()
+                } else if dy > threshold && abs(dy) > abs(dx) {
+                    fired = true
+                    session.scene.requestDuck()
                 } else if abs(dx) > threshold {
                     fired = true
                     session.scene.requestMove(dx < 0 ? -1 : 1)
@@ -59,7 +63,11 @@ struct Game3DView: View {
             }
             .onEnded { value in
                 if !fired && abs(value.translation.width) < 10 && abs(value.translation.height) < 10 {
-                    session.scene.requestMove(value.location.x < width / 2 ? -1 : 1)
+                    if session.scene.isDying {
+                        session.scene.skipDeath()
+                    } else {
+                        session.scene.requestMove(value.location.x < width / 2 ? -1 : 1)
+                    }
                 }
                 fired = false
             }

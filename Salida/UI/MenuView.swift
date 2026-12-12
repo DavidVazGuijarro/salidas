@@ -8,6 +8,7 @@ struct MenuView: View {
     let onPlay: (GameMode) -> Void
     let onGarage: () -> Void
     let onAchievements: () -> Void
+    let onProfile: () -> Void
 
     var body: some View {
         ZStack {
@@ -61,12 +62,18 @@ struct MenuView: View {
                 MissionsCard(missions: store.data.missions ?? [])
                     .frame(maxWidth: 440)
 
-                HStack(spacing: 14) {
+                HStack(spacing: 10) {
                     IconToggle(
                         onIcon: "medal.fill",
                         offIcon: "medal.fill",
                         isOn: true
                     ) { onAchievements() }
+
+                    IconToggle(
+                        onIcon: "person.crop.circle.fill",
+                        offIcon: "person.crop.circle.fill",
+                        isOn: true
+                    ) { onProfile() }
 
                     IconToggle(
                         onIcon: "sparkles",

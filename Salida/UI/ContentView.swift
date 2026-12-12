@@ -8,6 +8,7 @@ struct ContentView: View {
         case menu
         case garage
         case achievements
+        case profile
         case play(GameMode, UUID)
     }
 
@@ -20,7 +21,8 @@ struct ContentView: View {
                 MenuView(
                     onPlay: { mode in screen = .play(mode, UUID()) },
                     onGarage: { screen = .garage },
-                    onAchievements: { screen = .achievements }
+                    onAchievements: { screen = .achievements },
+                    onProfile: { screen = .profile }
                 )
                 .transition(.opacity)
             case .garage:
@@ -29,6 +31,15 @@ struct ContentView: View {
             case .achievements:
                 AchievementsView(onBack: { screen = .menu })
                     .transition(.opacity)
+            case .profile:
+                ProfileView(
+                    onBack: { screen = .menu },
+                    onChallenge: { challenge in
+                        store.pendingChallenge = challenge
+                        screen = .play(.free, UUID())
+                    }
+                )
+                .transition(.opacity)
             case .play(let mode, let id):
                 GameView(
                     mode: mode,

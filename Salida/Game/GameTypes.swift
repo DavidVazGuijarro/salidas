@@ -16,6 +16,13 @@ struct RunResult: Equatable {
     var mode: GameMode = .free
     var newBest = false
     var achievementsDone: [String] = []
+    var bosses = 0
+    var ducks = 0
+    var bestCombo = 0
+    /// Semilla de la ruta jugada (para retar a otra persona con la misma).
+    var seed: UInt64 = 0
+    /// Objetivo de un reto aceptado (0 si no hay reto).
+    var challengeTarget = 0
     /// Trayectoria de la partida (posición lateral cada 0,1 s) para el fantasma.
     var ghost: [Float] = []
     /// Monedas de bonificación por misiones completadas en esta partida.
@@ -37,6 +44,7 @@ enum SceneEvent {
     case banner(String, BannerKind)
     case exitDistance(Int?)
     case powers([PowerStatus])
+    case weather(Weather)
     case finished(RunResult)
 }
 
@@ -64,7 +72,7 @@ struct StageStyle {
 final class Vehicle {
     let node: SKSpriteNode
     let kind: VehicleKind
-    let laneIndex: Int
+    var laneIndex: Int
     var passed = false
     var hit = false
     var minGap: CGFloat = .greatestFiniteMagnitude
@@ -75,6 +83,12 @@ final class Vehicle {
     var emergency = false
     /// Se ha saltado por encima de este coche.
     var jumped = false
+    /// Motos: cambian de carril tras avisar con los faros.
+    var swerveDir = 0
+    var swerveTo = 0
+    var swerving = false
+    var didSwerve = false
+    var warn = 0.0
     /// Carril del jugador al acercarse y si se ha movido para esquivarlo.
     var watchLane = -1
     var moved = false

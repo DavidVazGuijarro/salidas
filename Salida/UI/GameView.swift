@@ -10,6 +10,8 @@ struct GameView: View {
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var focused: Bool
     @AppStorage("salida.view3d") private var view3D = true
+    @AppStorage("salida.buttons") private var buttons = false
+    @AppStorage("salida.reduceFx") private var reduceFx = false
 
     init(mode: GameMode, store: GameStore, onExit: @escaping () -> Void, onRetry: @escaping () -> Void) {
         self.mode = mode
@@ -28,8 +30,22 @@ struct GameView: View {
                     .ignoresSafeArea()
             }
 
+            if session.weather == .rain && !reduceFx {
+                RainDrops()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
             hud
                 .allowsHitTesting(false)
+
+            if let step = session.tutorial, session.result == nil, !session.paused {
+                tutorialBubble(step)
+            }
+
+            if buttons && session.result == nil && !session.paused {
+                controlButtons
+            }
 
             pauseButton
 
@@ -65,6 +81,14 @@ struct GameView: View {
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "wW"), phases: .down) { _ in
             session.scene.requestJump()
+            return .handled
+        }
+        .onKeyPress(.downArrow, phases: .down) { _ in
+            session.scene.requestDuck()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "sS"), phases: .down) { _ in
+            session.scene.requestDuck()
             return .handled
         }
         .onKeyPress(.escape, phases: .down) { _ in
@@ -194,6 +218,57 @@ struct GameView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white, lineWidth: 2).padding(2))
     }
 
+    // MARK: Tutorial y controles
+
+    private func tutorialBubble(_ step: Int) -> some View {
+        let icon = step == 0 ? "arrow.left.and.right" : (step == 1 ? "arrow.up" : "arrow.down")
+        let text = step == 0 ? "Desliza a los lados para cambiar de carril"
+            : (step == 1 ? "Desliza hacia arriba para saltar" : "Desliza hacia abajo para agacharte")
+        return VStack {
+            Spacer()
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .black))
+                Text(text)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(Theme.sign.color.opacity(0.92)))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 2))
+            .padding(.bottom, buttons ? 120 : 70)
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    private var controlButtons: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 12) {
+                padButton("chevron.left", "Carril izquierdo") { session.scene.requestMove(-1) }
+                padButton("arrow.down", "Agacharse") { session.scene.requestDuck() }
+                padButton("arrow.up", "Saltar") { session.scene.requestJump() }
+                padButton("chevron.right", "Carril derecho") { session.scene.requestMove(1) }
+            }
+            .padding(.bottom, 24)
+        }
+    }
+
+    private func padButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(.white)
+                .frame(width: 64, height: 64)
+                .background(Circle().fill(.black.opacity(0.45)))
+                .overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
     // MARK: Pausa
 
     private var pauseButton: some View {
@@ -262,6 +337,17 @@ private struct ResultOverlay: View {
                     .font(.system(size: 54, weight: .black, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
+
+                if result.challengeTarget > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: result.score >= result.challengeTarget ? "checkmark.seal.fill" : "flag.fill")
+                        Text(result.score >= result.challengeTarget
+                             ? "Reto superado (\(result.challengeTarget))"
+                             : "Reto no superado: \(result.challengeTarget)")
+                    }
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(result.score >= result.challengeTarget ? Theme.sign.shade(1.7).color : Theme.danger.color)
+                }
 
                 if result.newBest {
                     HStack(spacing: 6) {
@@ -341,8 +427,12 @@ private struct ResultOverlay: View {
 
     private var shareText: String {
         let mode = result.mode == .daily ? "la ruta diaria" : "una partida libre"
-        return "Salida: \(result.score) puntos en \(mode), \(result.exits) salidas, "
+        var text = "Salida: \(result.score) puntos en \(mode), \(result.exits) salidas, "
             + "\(result.nearMisses) cuasi-choques y \(result.meters) m. ¿Me superas?"
+        if result.seed != 0 {
+            text += "\nMi ruta y mi puntuación para retarte: \(Challenge(seed: result.seed, target: result.score).code)"
+        }
+        return text
     }
 
     private func row(_ icon: String, _ title: String, _ value: String) -> some View {
@@ -359,6 +449,38 @@ private struct ResultOverlay: View {
                 .font(.system(size: 16, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white)
+        }
+    }
+}
+
+
+// MARK: - Lluvia en la cámara
+
+/// Gotas que aparecen, resbalan un poco y se desvanecen sobre la pantalla.
+private struct RainDrops: View {
+    private func hash(_ n: Double) -> Double {
+        let x = sin(n) * 43758.5453
+        return x - x.rounded(.down)
+    }
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            Canvas { ctx, size in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                for i in 0..<18 {
+                    let n = Double(i)
+                    let cycle = 3.0 + 2.5 * hash(n * 3.1)
+                    let life = (t / cycle + hash(n * 1.7)).truncatingRemainder(dividingBy: 1)
+                    let x = hash(n * 7.3) * size.width
+                    let y = hash(n * 5.9) * size.height * 0.85 + life * 46
+                    let r = 3 + 5 * hash(n * 2.2)
+                    let alpha = sin(life * .pi) * 0.38
+                    let rect = CGRect(x: x - r, y: y - r * 1.3, width: r * 2, height: r * 2.6)
+                    ctx.fill(Path(ellipseIn: rect), with: .color(.white.opacity(alpha * 0.55)))
+                    ctx.fill(Path(ellipseIn: rect.insetBy(dx: r * 0.55, dy: r * 0.7).offsetBy(dx: -r * 0.2, dy: -r * 0.3)),
+                             with: .color(.white.opacity(alpha)))
+                }
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ struct GarageView: View {
                         CarCard(car: car)
                     }
                     PaintSection()
+                    PlateSection()
                     UpgradeSection()
                 }
                 .padding(16)
@@ -253,5 +254,50 @@ private struct UpgradeSection: View {
                 .opacity(store.data.coins >= price ? 1 : 0.4)
             }
         }
+    }
+}
+
+
+private struct PlateSection: View {
+    @EnvironmentObject private var store: GameStore
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Matrícula")
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+            Text("Aparece en la parte trasera de tu coche en la vista 3D. Hasta 8 caracteres.")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.65))
+            HStack(spacing: 12) {
+                TextField("SALIDA", text: $text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 20, weight: .heavy, design: .monospaced))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.black)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color(red: 0.1, green: 0.3, blue: 0.7), lineWidth: 2))
+                    .frame(maxWidth: 220)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    #endif
+                    .onChange(of: text) { _, value in
+                        store.setPlate(value)
+                        let clean = store.data.plate ?? ""
+                        if clean != value { text = clean }
+                    }
+                Spacer()
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel.color))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .onAppear { text = store.data.plate ?? "" }
     }
 }

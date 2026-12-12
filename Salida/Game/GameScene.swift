@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp, cones, oil
+    case pothole, crack, ramp, cones, oil, toll, gantry
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -92,7 +92,7 @@ final class GameScene: SKScene {
 
     private func laneX(_ lane: Int) -> CGFloat { roadLeft + laneW * (CGFloat(lane) + 0.5) }
     private func vehicleSize(_ kind: VehicleKind) -> CGSize {
-        CGSize(width: carW, height: carW * kind.length)
+        CGSize(width: carW * kind.widthFactor, height: carW * kind.length)
     }
 
     private func computeMetrics() {
@@ -143,6 +143,22 @@ final class GameScene: SKScene {
     private var slowmo = 0.0
     private var lastSlowmo = -10.0
     var ghostTrack: [Float] = []
+    var plate = ""
+    var seedOverride: UInt64?
+    var challengeTarget = 0
+    var onAction: ((Int) -> Void)?
+    private var duckTime = 0.0
+    private var duckCooldown = 0.0
+    private var tollSlow = 0.0
+    private var tollFactor: CGFloat = 1
+    private var worksRows = 0
+    private var rowsSinceSpecial = 0
+    private var bossDue = false
+    private var bossesBeaten = 0
+    private var ducksDone = 0
+    private var bestCombo = 0
+    private var tunnelAnnounced = false
+    private var lucky: Double { car.ability == .lucky ? 1.4 : 1 }
     private var ghostRec: [Float] = []
     private var ghostAcc = 0.0
     private var ghostNode: SKSpriteNode?
@@ -150,10 +166,10 @@ final class GameScene: SKScene {
     var magnetBonus = 0.0
     var turboBonus = 0.0
     var bonusLives = 0
-    private var magnetDuration: Double { 9 + magnetBonus }
-    private var turboDuration: Double { 5 + turboBonus }
+    private var magnetDuration: Double { (9 + magnetBonus) * lucky }
+    private var turboDuration: Double { (5 + turboBonus) * lucky }
     private var maxLives: Int { car.lives + bonusLives }
-    private let doubleDuration = 10.0
+    private var doubleDuration: Double { 10 * lucky }
     private var shadow: SKShapeNode!
     private var airborne = false
     private var airBig = false
@@ -218,7 +234,7 @@ final class GameScene: SKScene {
         streakNode.zPosition = 4
 
         lives = maxLives
-        baseSeed = mode == .daily ? DailyRoute.seed() : UInt64.random(in: 1...UInt64.max)
+        baseSeed = seedOverride ?? (mode == .daily ? DailyRoute.seed() : UInt64.random(in: 1...UInt64.max))
 
         beginStage(0)
         buildPlayer()
@@ -226,6 +242,7 @@ final class GameScene: SKScene {
 
         GamepadInput.shared.onMove = { [weak self] delta in self?.requestMove(delta) }
         GamepadInput.shared.onJump = { [weak self] in self?.requestJump() }
+        GamepadInput.shared.onDuck = { [weak self] in self?.requestDuck() }
         GamepadInput.shared.start()
         if soundOn {
             let sound = EngineSound()
@@ -517,6 +534,7 @@ final class GameScene: SKScene {
 
         fx.addChild(node)
         weatherNode = node
+        emit(.weather(weather))
     }
 
     // MARK: - Tramos
@@ -531,6 +549,9 @@ final class GameScene: SKScene {
         rowProgress = 0
         rowThreshold = 0
         rowGrace = 1.0
+        worksRows = 0
+        tunnelAnnounced = false
+        bossDue = (s + 1) % 5 == 0
         prevFree = [0, 1, 2, 3]
         buildBackground()
         applyWeather()
@@ -593,7 +614,7 @@ final class GameScene: SKScene {
     }
 
     private func targetSpeed() -> CGFloat {
-        CGFloat((380 + min(520, elapsed * 3.0) + Double(stage) * 25)) * unit * (1 + turboBoost)
+        CGFloat((380 + min(520, elapsed * 3.0) + Double(stage) * 25)) * unit * (1 + turboBoost) * tollFactor
     }
 
     private func scrollWorld() {
@@ -629,10 +650,12 @@ final class GameScene: SKScene {
         movePlayer(cdt)
         recordGhost(dt)
         updateAir(dt)
+        if !airborne { player.yScale = duckTime > 0 ? 0.8 : 1 }
         updateStreaks(cdt)
 
         let rel = roadSpeed * closing * cdt
         for v in vehicles { v.node.position.y -= rel }
+        updateBikes(dt)
         updateCoins(rel, cdt)
         updatePickups(rel)
         sinceRamp += dt
@@ -695,6 +718,7 @@ final class GameScene: SKScene {
     }
 
     private func comboLogic(_ dt: Double) {
+        if combo > bestCombo { bestCombo = combo }
         guard combo > 0 else { return }
         comboTimer -= dt
         if comboTimer <= 0 {
@@ -708,6 +732,11 @@ final class GameScene: SKScene {
         guard hudAcc >= 0.1 else { return }
         hudAcc = 0
         publishPowers()
+        if inTunnel && !tunnelAnnounced {
+            tunnelAnnounced = true
+            emit(.banner("Túnel", .info))
+        }
+        engine?.setMusicLevel(min(1, Double(combo) / 8 + (turboTime > 0 ? 0.5 : 0)))
 
         let s = Int(score)
         if s != lastScore {
@@ -777,15 +806,25 @@ final class GameScene: SKScene {
         prevFree = free
 
         let truckChance = min(0.22, 0.06 + 0.02 * Double(level))
+        let bikeChance = min(0.16, 0.05 + 0.015 * Double(level))
+        let bossNow = bossDue && stageTime > 6
+        var bossPlaced = false
         for lane in blocked.sorted() {
             let kindRoll = Double.random(in: 0..<1, using: &rng)
-            let kind: VehicleKind
+            let bikeRoll = Double.random(in: 0..<1, using: &rng)
+            var kind: VehicleKind
             if kindRoll < truckChance {
                 kind = .truck
             } else if kindRoll < truckChance + 0.18 {
                 kind = .van
+            } else if bikeRoll < bikeChance {
+                kind = .bike
             } else {
                 kind = .car
+            }
+            if bossNow && !bossPlaced {
+                kind = .boss
+                bossPlaced = true
             }
             let jitter = CGFloat(Double.random(in: -0.08...0.08, using: &rng)) * gap
             let sz = vehicleSize(kind)
@@ -817,6 +856,42 @@ final class GameScene: SKScene {
                 rowsSincePower = 0
             }
         }
+
+        if bossPlaced {
+            bossDue = false
+            // La fila siguiente espera a que el jefe haya entrado entero.
+            rowProgress = -(vehicleSize(.boss).height + laneW * 1.2 - gap)
+            emit(.banner("¡Jefe de tramo!", .bad))
+        }
+
+        // Eventos especiales. Se consumen siempre los mismos números aleatorios.
+        rowsSinceSpecial += 1
+        let sRoll = Double.random(in: 0..<1, using: &rng)
+        let sLane = Double.random(in: 0..<1, using: &rng)
+        if worksRows > 0 {
+            worksRows -= 1
+            let open = free.sorted()
+            if open.count > 1 {
+                let pass = open[min(open.count - 1, Int(sLane * Double(open.count)))]
+                for lane in open where lane != pass && lane != coinLane && lane != hazardLane {
+                    placeHazard(kind: .cones, lane: lane, gap: gap)
+                }
+            }
+        } else if rowsSinceSpecial >= 5 {
+            let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
+            if sRoll < 0.10 && level >= 1 && hazardLane == nil && !bossPlaced {
+                placeHazard(kind: .gantry, lane: 2, gap: gap)
+                emit(.banner("Pórtico bajo: agáchate o salta", .info))
+                rowsSinceSpecial = 0
+            } else if sRoll >= 0.10 && sRoll < 0.20 && !lanes.isEmpty {
+                placeHazard(kind: .toll, lane: lanes[min(lanes.count - 1, Int(sLane * Double(lanes.count)))], gap: gap)
+                rowsSinceSpecial = 0
+            } else if sRoll >= 0.20 && sRoll < 0.28 && level >= 2 {
+                worksRows = 3
+                rowsSinceSpecial = 0
+                emit(.banner("Obras: sigue el desvío", .info))
+            }
+        }
     }
 
     private func addVehicle(kind: VehicleKind, lane: Int, y: CGFloat) {
@@ -825,9 +900,13 @@ final class GameScene: SKScene {
         let sz = vehicleSize(kind)
         clearUnder(lane: lane, y: y, halfHeight: sz.height / 2)
         let emergency = kind == .van && Double.random(in: 0..<1, using: &rng) < 0.12
-        let bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : colors.0
-        let accentColor = emergency ? RGB(0.85, 0.12, 0.14) : colors.1
-        let tex = texture("v-\(kind.rawValue)-\(emergency ? "amb" : String(idx))") {
+        var bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : colors.0
+        var accentColor = emergency ? RGB(0.85, 0.12, 0.14) : colors.1
+        if kind == .boss {
+            bodyColor = RGB(0.62, 0.10, 0.12)
+            accentColor = RGB(0.98, 0.78, 0.10)
+        }
+        let tex = texture("v-\(kind.rawValue)-\(emergency ? "amb" : (kind == .boss ? "boss" : String(idx)))") {
             TextureFactory.vehicleImage(size: sz, body: bodyColor, accent: accentColor, kind: kind)
         }
         let node = SKSpriteNode(texture: tex, size: sz)
@@ -852,7 +931,60 @@ final class GameScene: SKScene {
         vehicle.emergency = emergency
         vehicle.body = bodyColor
         vehicle.accent = accentColor
+        if kind == .bike {
+            let doSwerve = Double.random(in: 0..<1, using: &rng) < 0.75
+            let dirRoll = Double.random(in: 0..<1, using: &rng)
+            if doSwerve {
+                var dir = dirRoll < 0.5 ? -1 : 1
+                if lane == 0 { dir = 1 } else if lane == 3 { dir = -1 }
+                vehicle.swerveDir = dir
+            }
+        }
         vehicles.append(vehicle)
+    }
+
+    /// Las motos avisan con los faros y se cuelan en el carril de al lado si está libre.
+    private func updateBikes(_ dt: Double) {
+        let p = player.position
+        for v in vehicles where v.kind == .bike && !v.hit {
+            let vp = v.node.position
+            if v.swerveDir != 0 && !v.didSwerve && v.warn <= 0 && !v.swerving
+                && vp.y - p.y < laneW * 7 && vp.y - p.y > laneW * 2.5 {
+                v.warn = 0.65
+            }
+            if v.warn > 0 {
+                v.warn -= dt
+                if v.warn <= 0 {
+                    let to = v.laneIndex + v.swerveDir
+                    if to >= 0, to <= 3, laneIsClear(to, around: vp.y, half: v.node.size.height / 2, except: v) {
+                        v.swerving = true
+                        v.swerveTo = to
+                    }
+                    v.didSwerve = true
+                }
+            }
+            if v.swerving {
+                let tx = laneX(v.swerveTo)
+                let dx = tx - vp.x
+                let stepX = laneW * CGFloat(dt) * 2.2
+                if abs(dx) <= stepX {
+                    v.node.position.x = tx
+                    v.laneIndex = v.swerveTo
+                    v.swerving = false
+                    v.node.zRotation = 0
+                } else {
+                    v.node.position.x += dx > 0 ? stepX : -stepX
+                    v.node.zRotation = dx > 0 ? -0.25 : 0.25
+                }
+            }
+        }
+    }
+
+    private func laneIsClear(_ lane: Int, around y: CGFloat, half: CGFloat, except me: Vehicle) -> Bool {
+        for o in vehicles where o !== me && (o.laneIndex == lane || (o.swerving && o.swerveTo == lane)) {
+            if abs(o.node.position.y - y) < half + o.node.size.height / 2 + laneW * 0.8 { return false }
+        }
+        return true
     }
 
     // MARK: - Salidas
@@ -1075,6 +1207,20 @@ final class GameScene: SKScene {
     /// Adelantar siempre da puntos; esquivar da más cuanto más cerca, pero incluso
     /// pasar a dos carriles de distancia suma ("Esquive") y mantiene el combo.
     private func handlePass(_ v: Vehicle) {
+        if v.kind == .boss {
+            guard !v.hit else { return }
+            bossesBeaten += 1
+            score += 400
+            combo += 3
+            comboTimer = 4
+            emit(.combo(combo, 1))
+            floatText("¡Jefe superado! +400", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                      color: SKColor(red: 1, green: 0.78, blue: 0.2, alpha: 1), fontSize: 26)
+            emit(.banner("Jefe de tramo superado", .good))
+            engine?.play(.exit)
+            haptic(heavy: true)
+            return
+        }
         if airborne && airBig && v.minGap < 0 { flightCars += 1 }
         if v.jumped {
             score += 80
@@ -1179,7 +1325,8 @@ final class GameScene: SKScene {
 
     private func startDying() {
         dying = true
-        dyingTimer = 1.2
+        dyingTimer = 1.6
+        slowmo = 1.2
         targetLane = currentLane
         airborne = false
         player.setScale(1)
@@ -1207,6 +1354,11 @@ final class GameScene: SKScene {
         result.coins = coinsEarned + Int(score) / 100
         result.mode = mode
         if mode == .daily { result.ghost = ghostRec }
+        result.bosses = bossesBeaten
+        result.ducks = ducksDone
+        result.bestCombo = bestCombo
+        result.seed = baseSeed
+        result.challengeTarget = challengeTarget
         emit(.finished(result))
     }
 
@@ -1223,8 +1375,31 @@ final class GameScene: SKScene {
     }
 
     func requestJump() {
-        guard running, !finished, !dying, !isPaused, !airborne, jumpCooldown <= 0 else { return }
+        guard running, !finished, !dying, !isPaused, !airborne, duckTime <= 0, jumpCooldown <= 0 else { return }
+        onAction?(1)
         startJump(big: false)
+    }
+
+    /// Agacharse: se pasa bajo los pórticos bajos durante un instante.
+    func requestDuck() {
+        guard running, !finished, !dying, !isPaused, !airborne, duckTime <= 0, duckCooldown <= 0 else { return }
+        duckTime = 0.85
+        duckCooldown = 1.1
+        onAction?(2)
+        haptic(heavy: false)
+    }
+
+    /// Saltarse la cámara lenta de la muerte.
+    func skipDeath() {
+        guard dying else { return }
+        dyingTimer = 0
+        slowmo = 0
+    }
+
+    var isDying: Bool { dying }
+
+    fileprivate var inTunnel: Bool {
+        stage % 3 == 2 && stageTime > 9 && stageTime < 20 && exitNode == nil
     }
 
     private func startJump(big: Bool) {
@@ -1234,7 +1409,8 @@ final class GameScene: SKScene {
         // El salto normal dura lo justo para pasar por encima de un coche
         // (más largo con poca velocidad, más corto cuando el tráfico va rápido).
         let rel = max(1, roadSpeed * closing)
-        airDuration = big ? 1.25 : min(1.4, max(0.7, Double(laneW * 2.3 / rel) / 0.72))
+        airDuration = (big ? 1.25 : min(1.4, max(0.7, Double(laneW * 2.3 / rel) / 0.72)))
+            * (car.ability == .jumper ? 1.2 : 1)
         flightCars = 0
         engine?.play(.nearMiss)
         haptic(heavy: big)
@@ -1263,7 +1439,7 @@ final class GameScene: SKScene {
         jumpCooldown = 0.3
         guard airBig else { return }
         invulnerable = max(invulnerable, 0.6)
-        let bonus = 120 + flightCars * 80
+        let bonus = (120 + flightCars * 80) * (car.ability == .jumper ? 2 : 1)
         score += Double(bonus)
         let text = flightCars > 0 ? "¡Vuelo sobre \(flightCars)! +\(bonus)" : "¡Vuelo! +\(bonus)"
         floatText(text, at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
@@ -1318,7 +1494,12 @@ final class GameScene: SKScene {
             kind = .oil
         }
         let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
+        placeHazard(kind: kind, lane: lane, gap: gap)
+        return lane
+    }
 
+    /// Crea el obstáculo de suelo a mitad de camino entre dos filas.
+    private func placeHazard(kind: HazardKind, lane: Int, gap: CGFloat) {
         let sz: CGSize
         let tex: SKTexture
         switch kind {
@@ -1337,13 +1518,19 @@ final class GameScene: SKScene {
         case .oil:
             sz = CGSize(width: laneW * 0.92, height: laneW * 0.68)
             tex = texture("oil") { TextureFactory.oilImage() }
+        case .toll:
+            sz = CGSize(width: laneW * 0.92, height: laneW * 0.69)
+            tex = texture("toll") { TextureFactory.tollImage() }
+        case .gantry:
+            sz = CGSize(width: laneW * 4, height: laneW * 0.62)
+            tex = texture("gantry") { TextureFactory.gantryImage() }
         }
         let node = SKSpriteNode(texture: tex, size: sz)
-        node.position = CGPoint(x: laneX(lane), y: size.height + 20 * unit + gap * 0.5 + sz.height / 2)
+        let x = kind == .gantry ? roadLeft + laneW * 2 : laneX(lane)
+        node.position = CGPoint(x: x, y: size.height + 20 * unit + gap * 0.5 + sz.height / 2)
         node.zPosition = 0.2
         vehiclesNode.addChild(node)
         hazards.append(Hazard(node: node, kind: kind, lane: lane))
-        return lane
     }
 
     /// Retira monedas y obstáculos de suelo que quedarían bajo un vehículo nuevo.
@@ -1371,6 +1558,26 @@ final class GameScene: SKScene {
 
     private func hit(_ h: Hazard) {
         let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
+        if h.kind == .gantry {
+            if duckTime > 0 {
+                ducksDone += 1
+                score += 60
+                combo += 1
+                comboTimer = 4
+                emit(.combo(combo, 1))
+                floatText("¡Por debajo! +60", at: at, color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 22)
+                engine?.play(.coin)
+            } else if airborne && jumpFactor > 0.3 {
+                score += 30
+                floatText("¡Salto! +30", at: at, color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
+            } else if turboTime > 0 || invulnerable > 0 {
+                score += 30
+            } else {
+                floatText("¡Pórtico!", at: at, color: SKColor(red: 1, green: 0.5, blue: 0.4, alpha: 1), fontSize: 22)
+                hurt()
+            }
+            return
+        }
         if airborne {
             guard h.kind != .ramp else { return }
             score += 30
@@ -1393,13 +1600,31 @@ final class GameScene: SKScene {
             haptic(heavy: false)
             engine?.play(.thud)
             floatText("Grieta", at: at, color: SKColor(red: 1, green: 0.7, blue: 0.5, alpha: 1), fontSize: 18)
+        case .toll:
+            coinsEarned += 8
+            tollSlow = 1.1
+            engine?.play(.coin)
+            haptic(heavy: false)
+            floatText("Peaje +8 monedas", at: at, color: SKColor(red: 1, green: 0.85, blue: 0.2, alpha: 1), fontSize: 20)
+        case .gantry:
+            break
         case .oil:
+            if car.ability == .heavy {
+                floatText("¡Arrasado!", at: at, color: SKColor(red: 0.7, green: 0.55, blue: 0.95, alpha: 1), fontSize: 18)
+                return
+            }
             slipTime = 1.4
             shake(0.3)
             haptic(heavy: false)
             engine?.play(.thud)
             floatText("¡Aceite!", at: at, color: SKColor(red: 0.7, green: 0.55, blue: 0.95, alpha: 1), fontSize: 20)
         case .cones:
+            if car.ability == .heavy {
+                score += 40
+                engine?.play(.thud)
+                floatText("¡Arrasado! +40", at: at, color: SKColor(red: 1, green: 0.6, blue: 0.2, alpha: 1), fontSize: 20)
+                return
+            }
             launch = min(launch, 0.62)
             combo = 0
             comboTimer = 0
@@ -1478,6 +1703,11 @@ final class GameScene: SKScene {
     private func tickPowers(_ dt: Double) {
         let hadTurbo = turboTime > 0
         slipTime = max(0, slipTime - dt)
+        duckTime = max(0, duckTime - dt)
+        duckCooldown = max(0, duckCooldown - dt)
+        tollSlow = max(0, tollSlow - dt)
+        let tollGoal: CGFloat = tollSlow > 0 ? 0.66 : 1
+        tollFactor += (tollGoal - tollFactor) * min(1, CGFloat(dt) * 6)
         magnetTime = max(0, magnetTime - dt)
         turboTime = max(0, turboTime - dt)
         doubleTime = max(0, doubleTime - dt)
@@ -1676,6 +1906,7 @@ final class GameScene: SKScene {
         let next = targetLane + delta
         guard next >= 0, next <= maxLane else { return }
         targetLane = next
+        onAction?(0)
         if hapticsOn { Haptics.selection() }
     }
 
@@ -1691,6 +1922,13 @@ final class GameScene: SKScene {
         guard pressActive else { return }
         // Deslizar hacia arriba = saltar
         let dy = point.y - pressAnchorY
+        if dy < -laneW * 0.9 {
+            pressMoved = true
+            requestDuck()
+            pressAnchorY = point.y
+            pressAnchorX = point.x
+            return
+        }
         if dy > laneW * 0.9 {
             pressMoved = true
             requestJump()
@@ -1767,6 +2005,7 @@ struct Snapshot3D {
         let alpha: CGFloat
         let rot: CGFloat
         let emergency: Bool
+        let flash: Bool
     }
 
     struct Spot {
@@ -1802,6 +2041,9 @@ struct Snapshot3D {
     var ground: [Spot] = []
     var pickups: [Spot] = []
     var ghostX: CGFloat?
+    var duck: CGFloat = 0
+    var tunnel = false
+    var plate = ""
     var shield = false
     var turbo = false
     var magnet = false
@@ -1838,7 +2080,8 @@ extension GameScene {
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
-                           alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency)
+                           alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
+                           flash: v.warn > 0)
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
@@ -1849,6 +2092,9 @@ extension GameScene {
                             w: p.node.size.width, h: p.node.size.height, kind: p.kind.rawValue)
         }
         s.ghostX = ghostX()
+        s.duck = duckTime > 0 ? 1 : 0
+        s.tunnel = inTunnel
+        s.plate = plate
         s.shield = shieldOn
         s.turbo = turboTime > 0
         s.magnet = magnetTime > 0
@@ -1860,6 +2106,8 @@ extension GameScene {
             case .ramp: kind = 2
             case .cones: kind = 3
             case .oil: kind = 4
+            case .toll: kind = 5
+            case .gantry: kind = 6
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)

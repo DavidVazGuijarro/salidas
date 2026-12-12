@@ -75,6 +75,11 @@ final class Renderer3D: ObservableObject {
     private let skyRoot = SCNNode()
     private var ghostNode: SCNNode?
     private var landKick: CGFloat = 0
+    private var duckAmt: CGFloat = 0
+    private var tunnelAmt: CGFloat = 0
+    private let tunnelRoot = SCNNode()
+    private var tunnelLamps: [(node: SCNNode, z0: CGFloat)] = []
+    private var roadMaterial: SCNMaterial?
     private var wasAirborne = false
 
     private var carNodes: [ObjectIdentifier: SCNNode] = [:]
@@ -304,6 +309,7 @@ final class Renderer3D: ObservableObject {
         let roadMat = flatMaterial(image: cached("road-\(styleIndex)") { roadTileImage(style: s.style, seed: seed) })
         roadMat.lightingModel = .lambert
         roadMat.writesToDepthBuffer = true
+        roadMaterial = roadMat
         let grassMat = flatMaterial(image: cached("grass-\(styleIndex)") { grassImage(style: s.style, seed: seed &+ 7) })
         grassMat.lightingModel = .lambert
         grassMat.writesToDepthBuffer = true
@@ -335,6 +341,35 @@ final class Renderer3D: ObservableObject {
         buildTrees(style: s.style, seed: seed)
         buildSky(style: s.style, seed: seed)
         applyWeather(s)
+    }
+
+    /// Túnel: paredes, techo y lámparas que pasan. Aparece y desaparece con un fundido.
+    private func buildTunnel() {
+        let roadW = laneUnits * 5
+        let wall = mat(SKColor(white: 0.20, alpha: 1), shiny: 0.2)
+        let roof = mat(SKColor(white: 0.12, alpha: 1), shiny: 0.1)
+        let len: CGFloat = 136
+        for side in [-1.0, 1.0] as [CGFloat] {
+            let n = SCNNode(geometry: SCNBox(width: 1.0, height: 11, length: len, chamferRadius: 0))
+            n.geometry?.materials = [wall]
+            n.position = v3(side * (roadW / 2 + 1.5), 5.5, -len / 2 + 16)
+            tunnelRoot.addChildNode(n)
+        }
+        let top = SCNNode(geometry: SCNBox(width: roadW + 5, height: 1.0, length: len, chamferRadius: 0))
+        top.geometry?.materials = [roof]
+        top.position = v3(0, 11, -len / 2 + 16)
+        tunnelRoot.addChildNode(top)
+        let lampMat = SCNMaterial()
+        lampMat.lightingModel = .constant
+        lampMat.diffuse.contents = SKColor(red: 1, green: 0.92, blue: 0.7, alpha: 1)
+        lampMat.emission.contents = SKColor(red: 1, green: 0.92, blue: 0.7, alpha: 1)
+        for i in 0..<11 {
+            let lamp = SCNNode(geometry: SCNBox(width: 6, height: 0.2, length: 0.8, chamferRadius: 0))
+            lamp.geometry?.materials = [lampMat]
+            lamp.position = v3(0, 10.4, 0)
+            tunnelRoot.addChildNode(lamp)
+            tunnelLamps.append((lamp, CGFloat(i) * 12))
+        }
     }
 
     /// Horizonte (colinas o edificios) y nubes que se desplazan despacio.
@@ -439,10 +474,10 @@ final class Renderer3D: ObservableObject {
         scene.fogColor = sky.sk
         scene.fogStartDistance = baseFogStart * (0.55 + 0.45 * day)
         scene.fogEndDistance = baseFogEnd * (0.65 + 0.35 * day)
-        ambientNode.light?.intensity = baseAmbient * (0.22 + 0.78 * day)
-        sunNode.light?.intensity = baseSun * day
+        ambientNode.light?.intensity = baseAmbient * (0.22 + 0.78 * day) * (1 - 0.55 * tunnelAmt)
+        sunNode.light?.intensity = baseSun * day * (1 - 0.85 * tunnelAmt)
         headSpot.intensity = (day < 0.4 || weatherNow == .night) ? 2200 : 0
-        skyRoot.opacity = day
+        skyRoot.opacity = day * (1 - tunnelAmt)
     }
 
     private func applyWeather(_ s: Snapshot3D) {
@@ -485,6 +520,15 @@ final class Renderer3D: ObservableObject {
         case .fog:
             sky = RGB(0.78, 0.80, 0.83)
             fogStart = 5; fogEnd = 30
+        }
+        if let road = roadMaterial {
+            if s.weather == .rain {
+                road.lightingModel = .blinn
+                road.specular.contents = SKColor(white: 0.55, alpha: 1)
+                road.shininess = 0.7
+            } else {
+                road.lightingModel = .lambert
+            }
         }
         baseSky = sky
         baseAmbient = ambient
@@ -543,6 +587,46 @@ final class Renderer3D: ObservableObject {
             box(w * 0.98, 2.2, l * 0.72, 0.1, mat(SKColor(white: 0.9, alpha: 1), shiny: 0.4), y: 1.9, z: l * 0.14)
             box(w, 0.28, l * 0.72, 0, accentMat, y: 1.55, z: l * 0.14)
             wheelZs = [-l * 0.38, l * 0.18, l * 0.34]
+        case .boss:
+            let cargo = mat(SKColor(red: 0.20, green: 0.22, blue: 0.28, alpha: 1), shiny: 0.4)
+            box(w * 0.98, 0.8, l, 0.15, bodyDark, y: 0.85)
+            box(w * 0.94, 1.8, l * 0.10, 0.2, bodyMat, y: 1.7, z: -l * 0.45)
+            box(w * 0.82, 0.6, l * 0.05, 0.1, glass, y: 2.2, z: -l * 0.495)
+            box(w * 1.0, 3.0, l * 0.84, 0.12, cargo, y: 2.4, z: l * 0.06)
+            box(w * 1.02, 0.35, l * 0.84, 0, accentMat, y: 1.8, z: l * 0.06)
+            let warning = mat(SKColor(red: 1, green: 0.78, blue: 0.1, alpha: 1), shiny: 0.3)
+            box(w * 0.9, 0.5, 0.06, 0, warning, y: 1.1, z: l / 2 + 0.04)
+            wheelZs = [-l * 0.43, -l * 0.06, l * 0.12, l * 0.30, l * 0.42]
+        case .bike:
+            let suit = mat(SKColor(white: 0.14, alpha: 1), shiny: 0.4)
+            box(w * 0.5, 0.5, l * 0.80, 0.18, bodyMat, y: 0.75)
+            box(w * 0.5, 0.34, l * 0.20, 0.12, accentMat, y: 1.05, z: -l * 0.08)
+            box(w * 0.95, 0.75, l * 0.24, 0.2, suit, y: 1.5, z: l * 0.12)
+            let helmet = SCNNode(geometry: SCNSphere(radius: 0.3))
+            helmet.geometry?.materials = [mat(body.shade(1.3).sk, shiny: 0.9)]
+            helmet.position = v3(0, 2.15, l * 0.06)
+            root.addChildNode(helmet)
+            box(w * 1.15, 0.08, 0.1, 0.03, wheelMat, y: 1.3, z: -l * 0.30)
+            for z in [-l * 0.34, l * 0.34] as [CGFloat] {
+                let cyl = SCNCylinder(radius: 0.42, height: 0.2)
+                cyl.materials = [wheelMat]
+                let wheel = SCNNode(geometry: cyl)
+                wheel.eulerAngles = v3(0, 0, .pi / 2)
+                wheel.position = v3(0, 0.42, z)
+                root.addChildNode(wheel)
+            }
+            // Destello de faros: avisa de que se va a cambiar de carril
+            let flashMat = SCNMaterial()
+            flashMat.lightingModel = .constant
+            flashMat.diffuse.contents = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
+            flashMat.emission.contents = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
+            let flash = SCNNode(geometry: SCNBox(width: w * 1.8, height: 0.9, length: 0.05, chamferRadius: 0.25))
+            flash.geometry?.materials = [flashMat]
+            flash.position = v3(0, 1.0, -l / 2 - 0.2)
+            flash.name = "flash"
+            flash.isHidden = true
+            root.addChildNode(flash)
+            wheelZs = []
         }
 
         for z in wheelZs {
@@ -669,6 +753,49 @@ final class Renderer3D: ObservableObject {
                 band.position = v3(x * w * 0.3, 0.68, 0)
                 root.addChildNode(band)
             }
+        case 5:
+            // Peaje: dos casetas laterales y un dintel azul
+            let booth = mat(SKColor(white: 0.78, alpha: 1), shiny: 0.4)
+            let blue = mat(SKColor(red: 0.12, green: 0.45, blue: 0.85, alpha: 1), shiny: 0.5)
+            let gold = mat(SKColor(red: 1, green: 0.85, blue: 0.2, alpha: 1), shiny: 0.6,
+                           emission: SKColor(red: 0.4, green: 0.3, blue: 0, alpha: 1))
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let b = SCNNode(geometry: SCNBox(width: 0.55, height: 1.6, length: l * 0.7, chamferRadius: 0.06))
+                b.geometry?.materials = [booth]
+                b.position = v3(side * (w / 2 - 0.3), 0.8, 0)
+                root.addChildNode(b)
+                let post = SCNNode(geometry: SCNBox(width: 0.22, height: 3.2, length: 0.22, chamferRadius: 0.03))
+                post.geometry?.materials = [booth]
+                post.position = v3(side * (w / 2 - 0.3), 1.6, 0)
+                root.addChildNode(post)
+            }
+            let lintel = SCNNode(geometry: SCNBox(width: w, height: 0.55, length: 0.35, chamferRadius: 0.05))
+            lintel.geometry?.materials = [blue]
+            lintel.position = v3(0, 3.3, 0)
+            root.addChildNode(lintel)
+            let strip = SCNNode(geometry: SCNBox(width: w * 0.8, height: 0.12, length: 0.38, chamferRadius: 0))
+            strip.geometry?.materials = [gold]
+            strip.position = v3(0, 3.3, 0)
+            root.addChildNode(strip)
+        case 6:
+            // Pórtico bajo: la viga deja unos 1,2 de altura libre
+            let yellow = mat(SKColor(red: 1, green: 0.80, blue: 0.10, alpha: 1), shiny: 0.4)
+            let black = mat(SKColor(white: 0.07, alpha: 1), shiny: 0.3)
+            let steel = mat(SKColor(white: 0.45, alpha: 1), shiny: 0.5)
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let post = SCNNode(geometry: SCNBox(width: 0.6, height: 2.6, length: 0.6, chamferRadius: 0.05))
+                post.geometry?.materials = [steel]
+                post.position = v3(side * (w / 2 - 0.3), 1.3, 0)
+                root.addChildNode(post)
+            }
+            let segments = 14
+            let segW = (w - 0.4) / CGFloat(segments)
+            for i in 0..<segments {
+                let seg = SCNNode(geometry: SCNBox(width: segW, height: 0.7, length: 0.8, chamferRadius: 0))
+                seg.geometry?.materials = [i % 2 == 0 ? yellow : black]
+                seg.position = v3(-(w - 0.4) / 2 + segW * (CGFloat(i) + 0.5), 1.55, 0)
+                root.addChildNode(seg)
+            }
         default:
             let plane = SCNPlane(width: w, height: l)
             let key: String
@@ -719,6 +846,7 @@ final class Renderer3D: ObservableObject {
         headlight.light = headSpot   // siempre enganchada: cambiar el número de luces en caliente rompe Metal
         node.addChildNode(headlight)
         buildPlayerFx(node, w: w, l: l)
+        if !game.plate.isEmpty { node.addChildNode(plateNode(game.plate, w: w, l: l)) }
 
         ghostNode?.removeFromParentNode()
         ghostNode = nil
@@ -746,6 +874,30 @@ final class Renderer3D: ObservableObject {
         playerBlob.opacity = 0.8
         entities.addChildNode(playerBlob)
         configuredKey = ""   // vuelve a montar luces con la nueva cabeza
+    }
+
+    /// Matrícula trasera con el texto elegido en el garaje.
+    private func plateNode(_ text: String, w: CGFloat, l: CGFloat) -> SCNNode {
+        let holder = SCNNode()
+        let bw = w * 0.52
+        let board = SCNNode(geometry: SCNBox(width: bw, height: 0.3, length: 0.04, chamferRadius: 0.02))
+        board.geometry?.materials = [mat(SKColor(white: 0.97, alpha: 1), shiny: 0.2)]
+        holder.addChildNode(board)
+        let t = SCNText(string: text, extrusionDepth: 0.01)
+        t.font = PFont.boldSystemFont(ofSize: 1)
+        t.flatness = 0.05
+        t.materials = [mat(SKColor(white: 0.05, alpha: 1), shiny: 0)]
+        let tn = SCNNode(geometry: t)
+        let (mn, mx) = tn.boundingBox
+        let tw = CGFloat(mx.x - mn.x)
+        let th = CGFloat(mx.y - mn.y)
+        guard tw > 0, th > 0 else { return holder }
+        let sc = min((bw * 0.9) / tw, 0.22 / th)
+        tn.scale = v3(sc, sc, sc)
+        tn.position = v3(-(CGFloat(mn.x) + tw / 2) * sc, -(CGFloat(mn.y) + th / 2) * sc, 0.03)
+        holder.addChildNode(tn)
+        holder.position = v3(0, 0.58, l / 2 + 0.03)
+        return holder
     }
 
     private func buildPlayerFx(_ node: SCNNode, w: CGFloat, l: CGFloat) {
@@ -826,6 +978,12 @@ final class Renderer3D: ObservableObject {
         let cx = s.roadLeft + s.laneW * 2.5
 
         if playerNode == nil { buildPlayer(game) }
+        if tunnelRoot.parent == nil {
+            buildTunnel()
+            tunnelRoot.isHidden = true
+            scene.rootNode.addChildNode(tunnelRoot)
+        }
+        tunnelAmt += ((s.tunnel ? 1 : 0) - tunnelAmt) * 0.06
         configureIfNeeded(s)
         applyDayCycle(s)
 
@@ -834,6 +992,14 @@ final class Renderer3D: ObservableObject {
 
         // Suelo
         let dist = s.distance * k
+        tunnelRoot.isHidden = tunnelAmt < 0.03
+        tunnelRoot.opacity = tunnelAmt
+        if !tunnelRoot.isHidden {
+            for lamp in tunnelLamps {
+                let sPos = (lamp.z0 + dist).truncatingRemainder(dividingBy: 132)
+                lamp.node.position.z = SF(sPos - 120)
+            }
+        }
         let off = dist.truncatingRemainder(dividingBy: tileLength)
         for (i, tile) in tiles.enumerated() {
             tile.position = v3(0, 0, 12 - tileLength * CGFloat(i) + off)
@@ -865,6 +1031,8 @@ final class Renderer3D: ObservableObject {
         node.position = v3(wx, jumpHeight, 0)
         node.eulerAngles = v3(s.big ? 0.22 * s.jump : 0, s.yaw, 0)
         node.isHidden = s.hidden
+        duckAmt += (s.duck - duckAmt) * 0.35
+        node.scale = v3(1, 1 - 0.45 * duckAmt, 1)
         shieldFx.isHidden = !s.shield
         flameFx.isHidden = !s.turbo
         magnetFx.isHidden = !s.magnet
@@ -892,6 +1060,9 @@ final class Renderer3D: ObservableObject {
                 carNodes[c.id] = node
             }
             node.position = v3(wx(c.x), 0, wz(c.y))
+            if c.kind == .bike, let fl = node.childNode(withName: "flash", recursively: false) {
+                fl.isHidden = !(c.flash && Int(Date().timeIntervalSinceReferenceDate * 12) % 2 == 0)
+            }
             node.opacity = c.alpha
             node.eulerAngles = v3(0, c.rot, 0)
         }

@@ -91,6 +91,11 @@ enum TextureFactory {
             let hub = CGColor(gray: 0.34, alpha: 1)
             let bodyShades = [body.shade(0.74).cg, body.shade(1.18).cg, body.shade(0.74).cg]
 
+            if kind == .bike {
+                drawBike(ctx, W, H, body, accent)
+                return
+            }
+
             // Sombra
             fill(ctx, CGRect(x: W * 0.02, y: 0, width: W * 0.96, height: H * 0.99), W * 0.26,
                  CGColor(gray: 0, alpha: 0.30))
@@ -101,6 +106,8 @@ enum TextureFactory {
             case .car: wheelYs = [H * 0.10, H * 0.68]
             case .van: wheelYs = [H * 0.08, H * 0.70]
             case .truck: wheelYs = [H * 0.05, H * 0.17, H * 0.76]
+            case .boss: wheelYs = [H * 0.025, H * 0.085, H * 0.145, H * 0.87]
+            case .bike: wheelYs = []
             }
             let ww = W * 0.15
             let wh = W * 0.34
@@ -142,8 +149,11 @@ enum TextureFactory {
                 ctx.addPath(CGPath(roundedRect: bodyRect.insetBy(dx: 0.6, dy: 0.6), cornerWidth: W * 0.24, cornerHeight: W * 0.24, transform: nil))
                 ctx.strokePath()
 
-            case .van, .truck:
-                let cabFraction: CGFloat = kind == .van ? 0.27 : 0.22
+            case .bike:
+                break
+
+            case .van, .truck, .boss:
+                let cabFraction: CGFloat = kind == .van ? 0.27 : (kind == .boss ? 0.11 : 0.22)
                 let cabBottom = H * (1 - cabFraction)
                 let bodyRect = CGRect(x: W * 0.07, y: H * 0.01, width: W * 0.86, height: H * 0.98)
                 gradientFill(ctx, bodyRect, W * 0.20, bodyShades)
@@ -158,7 +168,8 @@ enum TextureFactory {
                 ctx.addLine(to: CGPoint(x: W * 0.38, y: cabBottom + H * cabFraction * 0.62))
                 ctx.strokePath()
                 // Caja de carga
-                let box: RGB = kind == .truck ? RGB(0.88, 0.89, 0.91) : body.shade(1.10)
+                let box: RGB = kind == .truck ? RGB(0.88, 0.89, 0.91)
+                    : (kind == .boss ? RGB(0.22, 0.24, 0.30) : body.shade(1.10))
                 gradientFill(ctx, CGRect(x: W * 0.10, y: H * 0.025, width: W * 0.80, height: cabBottom - H * 0.035),
                              W * 0.10, [box.shade(0.82).cg, box.shade(1.06).cg, box.shade(0.82).cg])
                 var y = H * 0.07
@@ -168,6 +179,13 @@ enum TextureFactory {
                     y += H * 0.07
                 }
                 fill(ctx, CGRect(x: W * 0.10, y: cabBottom * 0.5, width: W * 0.80, height: H * 0.035), 1, accent.cg)
+                if kind == .boss {
+                    // Franjas de peligro en la parte trasera
+                    for i in 0..<8 {
+                        let c = i % 2 == 0 ? CGColor(red: 1, green: 0.80, blue: 0.10, alpha: 1) : CGColor(gray: 0.06, alpha: 1)
+                        fill(ctx, CGRect(x: W * 0.10 + CGFloat(i) * W * 0.10, y: H * 0.035, width: W * 0.10, height: H * 0.022), 1, c)
+                    }
+                }
                 // Espejos de cabina
                 fill(ctx, CGRect(x: W * 0.01, y: cabBottom + H * cabFraction * 0.30, width: W * 0.08, height: H * 0.035), W * 0.03, body.shade(0.8).cg)
                 fill(ctx, CGRect(x: W * 0.91, y: cabBottom + H * cabFraction * 0.30, width: W * 0.08, height: H * 0.035), W * 0.03, body.shade(0.8).cg)
@@ -188,6 +206,56 @@ enum TextureFactory {
             fill(ctx, CGRect(x: W * 0.68, y: H * 0.952, width: W * 0.20, height: H * 0.028), 2, headlight)
             fill(ctx, CGRect(x: W * 0.12, y: H * 0.018, width: W * 0.20, height: H * 0.024), 2, taillight)
             fill(ctx, CGRect(x: W * 0.68, y: H * 0.018, width: W * 0.20, height: H * 0.024), 2, taillight)
+        }
+    }
+
+    /// Moto vista desde arriba: rueda delantera y trasera, depósito y piloto con casco.
+    private static func drawBike(_ ctx: CGContext, _ W: CGFloat, _ H: CGFloat, _ body: RGB, _ accent: RGB) {
+        let tire = CGColor(gray: 0.04, alpha: 1)
+        fill(ctx, CGRect(x: W * 0.06, y: 0, width: W * 0.88, height: H * 0.99), W * 0.3, CGColor(gray: 0, alpha: 0.22))
+        fill(ctx, CGRect(x: W * 0.36, y: H * 0.02, width: W * 0.28, height: H * 0.30), W * 0.12, tire)
+        fill(ctx, CGRect(x: W * 0.36, y: H * 0.68, width: W * 0.28, height: H * 0.30), W * 0.12, tire)
+        gradientFill(ctx, CGRect(x: W * 0.28, y: H * 0.20, width: W * 0.44, height: H * 0.62), W * 0.2,
+                     [body.shade(0.74).cg, body.shade(1.2).cg, body.shade(0.74).cg])
+        fill(ctx, CGRect(x: W * 0.34, y: H * 0.54, width: W * 0.32, height: H * 0.20), W * 0.12, accent.cg)
+        fill(ctx, CGRect(x: W * 0.04, y: H * 0.72, width: W * 0.92, height: H * 0.05), W * 0.03, CGColor(gray: 0.12, alpha: 1))
+        fill(ctx, CGRect(x: W * 0.20, y: H * 0.28, width: W * 0.60, height: H * 0.30), W * 0.2, CGColor(gray: 0.16, alpha: 1))
+        fill(ctx, CGRect(x: W * 0.32, y: H * 0.40, width: W * 0.36, height: H * 0.20), W * 0.16, body.shade(1.3).cg)
+        glowSpot(ctx, center: CGPoint(x: W * 0.5, y: H * 0.97), radius: W * 0.40,
+                 color: CGColor(red: 1, green: 0.96, blue: 0.74, alpha: 0.5))
+        fill(ctx, CGRect(x: W * 0.38, y: H * 0.94, width: W * 0.24, height: H * 0.04), 2,
+             CGColor(red: 1, green: 0.96, blue: 0.74, alpha: 1))
+        fill(ctx, CGRect(x: W * 0.40, y: H * 0.02, width: W * 0.20, height: H * 0.03), 2,
+             CGColor(red: 0.95, green: 0.10, blue: 0.10, alpha: 1))
+    }
+
+    /// Pórtico bajo que cruza toda la calzada: hay que agacharse (o saltar).
+    static func gantryImage() -> CGImage? {
+        render(size: CGSize(width: 256, height: 40)) { ctx in
+            fill(ctx, CGRect(x: 0, y: 0, width: 256, height: 40), 4, CGColor(gray: 0, alpha: 0.30))
+            var x: CGFloat = 0
+            var on = true
+            while x < 256 {
+                let c = on ? CGColor(red: 1, green: 0.80, blue: 0.10, alpha: 1) : CGColor(gray: 0.06, alpha: 1)
+                fill(ctx, CGRect(x: x, y: 10, width: 16, height: 20), 1, c)
+                x += 16
+                on.toggle()
+            }
+            fill(ctx, CGRect(x: 0, y: 2, width: 14, height: 36), 3, CGColor(gray: 0.32, alpha: 1))
+            fill(ctx, CGRect(x: 242, y: 2, width: 14, height: 36), 3, CGColor(gray: 0.32, alpha: 1))
+        }
+    }
+
+    /// Peaje: casetas a los lados y barra de cobro, con un brillo dorado.
+    static func tollImage() -> CGImage? {
+        render(size: CGSize(width: 96, height: 72)) { ctx in
+            fill(ctx, CGRect(x: 4, y: 2, width: 88, height: 68), 8, CGColor(gray: 0, alpha: 0.25))
+            glowSpot(ctx, center: CGPoint(x: 48, y: 36), radius: 40,
+                     color: CGColor(red: 1, green: 0.85, blue: 0.2, alpha: 0.5))
+            fill(ctx, CGRect(x: 10, y: 26, width: 76, height: 20), 4, CGColor(red: 0.12, green: 0.45, blue: 0.85, alpha: 1))
+            fill(ctx, CGRect(x: 10, y: 33, width: 76, height: 6), 2, CGColor(red: 1, green: 0.85, blue: 0.2, alpha: 1))
+            fill(ctx, CGRect(x: 2, y: 10, width: 14, height: 52), 3, CGColor(gray: 0.7, alpha: 1))
+            fill(ctx, CGRect(x: 80, y: 10, width: 14, height: 52), 3, CGColor(gray: 0.7, alpha: 1))
         }
     }
 

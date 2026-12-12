@@ -92,7 +92,25 @@ enum AchievementCatalog {
         Achievement(id: "garaje3", name: "Coleccionista", detail: "Ten 3 coches en el garaje.",
                     symbol: "car.2.fill") { $0.owned.count >= 3 },
         Achievement(id: "pintura", name: "Estilo propio", detail: "Compra una pintura.",
-                    symbol: "paintpalette.fill") { !($0.paintsOwned ?? []).isEmpty }
+                    symbol: "paintpalette.fill") { !($0.paintsOwned ?? []).isEmpty },
+        Achievement(id: "salida250", name: "Viajero incansable", detail: "Toma 250 salidas en total.",
+                    symbol: "arrow.triangle.branch") { $0.exits >= 250 },
+        Achievement(id: "salida1000", name: "Mil salidas", detail: "Toma 1.000 salidas en total.",
+                    symbol: "signpost.right.and.left.fill") { $0.exits >= 1000 },
+        Achievement(id: "km100", name: "Vuelta al mundo", detail: "Recorre 100 km en total.",
+                    symbol: "globe.europe.africa.fill") { ($0.totalMeters ?? 0) >= 100_000 },
+        Achievement(id: "jefe1", name: "Gigante derribado", detail: "Supera a un jefe de tramo.",
+                    symbol: "truck.box.fill") { ($0.bosses ?? 0) >= 1 },
+        Achievement(id: "jefe10", name: "Cazajefes", detail: "Supera a 10 jefes de tramo.",
+                    symbol: "crown.fill") { ($0.bosses ?? 0) >= 10 },
+        Achievement(id: "agachar", name: "Bajo el pórtico", detail: "Pasa agachado bajo 20 pórticos.",
+                    symbol: "arrow.down.to.line") { ($0.ducks ?? 0) >= 20 },
+        Achievement(id: "combo20", name: "Racha perfecta", detail: "Encadena un combo de 20.",
+                    symbol: "flame.circle.fill") { ($0.bestCombo ?? 0) >= 20 },
+        Achievement(id: "reto1", name: "Reto aceptado", detail: "Supera la puntuación de un reto.",
+                    symbol: "person.2.fill") { ($0.challengesWon ?? 0) >= 1 },
+        Achievement(id: "garaje6", name: "Gran flota", detail: "Ten 6 coches en el garaje.",
+                    symbol: "car.side.fill") { $0.owned.count >= 6 }
     ]
 }
 
@@ -121,6 +139,54 @@ struct SaveData: Codable {
     var totalCoins: Int?
     var ghost: [Float]?
     var ghostDay: Int?
+    var plate: String?
+    var seasonKey: Int?
+    var seasonXP: Int?
+    var seasonClaimed: Int?
+    var bosses: Int?
+    var ducks: Int?
+    var bestCombo: Int?
+    var challengesWon: Int?
+}
+
+/// Reto de otra persona: misma ruta (semilla) y una puntuación que superar.
+struct Challenge: Equatable {
+    var seed: UInt64
+    var target: Int
+
+    var code: String { "SALIDA-\(String(seed, radix: 16, uppercase: true))-\(target)" }
+
+    /// Acepta el código suelto o dentro de un mensaje más largo.
+    static func parse(_ text: String) -> Challenge? {
+        let up = text.uppercased()
+        guard let range = up.range(of: "SALIDA-[0-9A-F]+-[0-9]+", options: .regularExpression) else { return nil }
+        let parts = up[range].split(separator: "-")
+        guard parts.count == 3, let seed = UInt64(parts[1], radix: 16), let target = Int(parts[2]), seed > 0 else { return nil }
+        return Challenge(seed: seed, target: target)
+    }
+}
+
+/// Temporada mensual: la puntuación de cada partida suma experiencia y desbloquea premios.
+enum Season {
+    static let tiers = 12
+
+    /// Experiencia que cuesta cada escalón.
+    static func cost(_ tier: Int) -> Int { 2500 + 500 * tier }
+
+    /// Experiencia acumulada necesaria para completar el escalón `tier` (empezando en 0).
+    static func cumulative(_ tier: Int) -> Int {
+        (0...tier).reduce(0) { $0 + cost($1) }
+    }
+
+    static func reward(_ tier: Int) -> Int { 120 + 40 * tier }
+
+    static func title(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "es_ES")
+        f.timeZone = TimeZone(identifier: "Europe/Madrid") ?? .current
+        f.dateFormat = "LLLL yyyy"
+        return f.string(from: date).capitalized
+    }
 }
 
 /// Progreso del jugador. Se guarda en UserDefaults, sin cuentas ni servidor.
@@ -128,6 +194,8 @@ final class GameStore: ObservableObject {
     @Published private(set) var data: SaveData
 
     private let key = "salida.save.v1"
+    /// Reto que se jugará en la próxima partida libre (no se guarda).
+    var pendingChallenge: Challenge?
     private var cloudObserver: NSObjectProtocol?
 
     init() {
@@ -212,6 +280,17 @@ final class GameStore: ObservableObject {
 
     var streak: Int { data.streak ?? 0 }
 
+    private var seasonKeyNow: Int { DailyRoute.dayKey() / 100 }
+    var seasonXP: Int { data.seasonKey == seasonKeyNow ? (data.seasonXP ?? 0) : 0 }
+    var seasonClaimed: Int { data.seasonKey == seasonKeyNow ? (data.seasonClaimed ?? 0) : 0 }
+
+    /// Escalones ya completados con la experiencia actual.
+    var seasonReached: Int {
+        var n = 0
+        while n < Season.tiers && seasonXP >= Season.cumulative(n) { n += 1 }
+        return n
+    }
+
     func hasAchievement(_ a: Achievement) -> Bool { (data.achievements ?? []).contains(a.id) }
 
     // MARK: Acciones
@@ -295,6 +374,30 @@ final class GameStore: ObservableObject {
         return true
     }
 
+    /// Cobra el siguiente premio de temporada ya alcanzado. Devuelve las monedas.
+    @discardableResult
+    func claimSeasonTier() -> Int {
+        guard seasonClaimed < seasonReached else { return 0 }
+        let tier = seasonClaimed
+        let reward = Season.reward(tier)
+        let key = seasonKeyNow
+        update { d in
+            if d.seasonKey != key {
+                d.seasonKey = key
+                d.seasonXP = 0
+                d.seasonClaimed = 0
+            }
+            d.seasonClaimed = tier + 1
+            d.coins += reward
+        }
+        return reward
+    }
+
+    func setPlate(_ text: String) {
+        let clean = String(text.uppercased().filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == " " }.prefix(8))
+        update { $0.plate = clean }
+    }
+
     func setSound(_ on: Bool) { update { $0.sound = on } }
     func setHaptics(_ on: Bool) { update { $0.haptics = on } }
 
@@ -314,6 +417,19 @@ final class GameStore: ObservableObject {
             d.coins += result.coins
             d.totalMeters = (d.totalMeters ?? 0) + result.meters
             d.totalCoins = (d.totalCoins ?? 0) + result.coins
+            d.bosses = (d.bosses ?? 0) + result.bosses
+            d.ducks = (d.ducks ?? 0) + result.ducks
+            d.bestCombo = max(d.bestCombo ?? 0, result.bestCombo)
+            if result.challengeTarget > 0 && result.score >= result.challengeTarget {
+                d.challengesWon = (d.challengesWon ?? 0) + 1
+            }
+            let seasonKey = DailyRoute.dayKey() / 100
+            if d.seasonKey != seasonKey {
+                d.seasonKey = seasonKey
+                d.seasonXP = 0
+                d.seasonClaimed = 0
+            }
+            d.seasonXP = (d.seasonXP ?? 0) + result.score
 
             var list = d.missions ?? []
             for i in list.indices where !list[i].done {

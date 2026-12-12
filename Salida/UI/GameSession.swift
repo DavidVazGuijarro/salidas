@@ -23,6 +23,10 @@ final class GameSession: ObservableObject {
     @Published var banner: Banner?
     @Published var paused = false
     @Published var result: RunResult?
+    @Published var weather: Weather = .clear
+    /// Paso del tutorial: 0 moverse, 1 saltar, 2 agacharse (nil = sin tutorial).
+    @Published var tutorial: Int?
+    private var tutorialCount = 0
 
     let scene: GameScene
     let mode: GameMode
@@ -42,6 +46,13 @@ final class GameSession: ObservableObject {
         if mode == .daily, store.data.ghostDay == DailyRoute.dayKey() {
             scene.ghostTrack = store.data.ghost ?? []
         }
+        scene.plate = store.data.plate ?? ""
+        if mode == .free, let challenge = store.pendingChallenge {
+            scene.seedOverride = challenge.seed
+            scene.challengeTarget = challenge.target
+            store.pendingChallenge = nil
+        }
+        tutorial = store.data.runs == 0 ? 0 : nil
 
         self.scene = scene
         self.mode = mode
@@ -52,14 +63,18 @@ final class GameSession: ObservableObject {
         scene.onEvent = { [weak self] event in
             self?.handle(event)
         }
+        scene.onAction = { [weak self] action in
+            self?.noteAction(action)
+        }
+    }
 
-        if store.data.runs == 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                self?.showBanner("Desliza para cambiar de carril", .info)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { [weak self] in
-                self?.showBanner("Desliza hacia arriba para saltar baches", .info)
-            }
+    /// Avanza el tutorial cuando se hace el gesto que se está enseñando.
+    private func noteAction(_ action: Int) {
+        guard let step = tutorial, step == action else { return }
+        tutorialCount += 1
+        if tutorialCount >= (step == 0 ? 3 : 1) {
+            tutorialCount = 0
+            tutorial = step == 2 ? nil : step + 1
         }
     }
 
@@ -81,6 +96,8 @@ final class GameSession: ObservableObject {
             exitDistance = meters
         case .powers(let list):
             powers = list
+        case .weather(let value):
+            if weather != value { weather = value }
         case .banner(let text, let kind):
             showBanner(text, kind)
         case .finished(let raw):
