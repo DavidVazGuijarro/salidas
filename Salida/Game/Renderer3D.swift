@@ -26,6 +26,46 @@ private func v3(_ x: CGFloat, _ y: CGFloat, _ z: CGFloat) -> SCNVector3 {
 /// SpriteKit (que sigue haciendo toda la simulación) y mueve los modelos 3D.
 ///
 /// Escala: un carril mide 3 unidades. X es lateral, Y es altura y el avance es -Z.
+/// Carrocerías de turismo: perfil lateral (x hacia delante, y altura), cabina, cristales y lunas inclinadas.
+private struct CarShape {
+    let body: [(CGFloat, CGFloat)]
+    let cabin: [(CGFloat, CGFloat)]
+    let glass: [(CGFloat, CGFloat)]
+    /// Parabrisas y luneta: (x bajo, y bajo, x alto, y alto)
+    let front: (CGFloat, CGFloat, CGFloat, CGFloat)
+    let rear: (CGFloat, CGFloat, CGFloat, CGFloat)
+    let roofY: CGFloat
+    let rails: Bool
+}
+
+private let carShapes: [CarShape] = [
+    // 0 berlina
+    CarShape(body: [(-0.5, 0.32), (-0.5, 0.60), (-0.485, 0.88), (-0.40, 0.95), (-0.10, 0.98), (0.18, 0.98), (0.38, 0.90), (0.48, 0.78), (0.5, 0.60), (0.5, 0.32)],
+             cabin: [(-0.31, 0.92), (-0.18, 1.38), (-0.06, 1.52), (0.06, 1.52), (0.21, 1.02), (0.24, 0.92)],
+             glass: [(-0.29, 0.97), (-0.175, 1.36), (-0.07, 1.47), (0.05, 1.47), (0.185, 1.05), (0.21, 0.97)],
+             front: (0.21, 1.02, 0.06, 1.52), rear: (-0.31, 0.92, -0.18, 1.38), roofY: 1.52, rails: false),
+    // 1 compacto de portón
+    CarShape(body: [(-0.5, 0.32), (-0.5, 0.64), (-0.48, 0.90), (-0.32, 0.97), (0.0, 0.98), (0.20, 0.97), (0.38, 0.90), (0.48, 0.76), (0.5, 0.60), (0.5, 0.32)],
+             cabin: [(-0.41, 0.92), (-0.37, 1.42), (-0.29, 1.56), (0.04, 1.56), (0.20, 1.06), (0.25, 0.92)],
+             glass: [(-0.395, 0.97), (-0.355, 1.38), (-0.28, 1.49), (0.035, 1.49), (0.185, 1.08), (0.22, 0.97)],
+             front: (0.22, 1.02, 0.04, 1.55), rear: (-0.41, 0.96, -0.37, 1.42), roofY: 1.56, rails: false),
+    // 2 SUV
+    CarShape(body: [(-0.5, 0.34), (-0.5, 0.70), (-0.49, 1.00), (-0.42, 1.08), (-0.08, 1.10), (0.20, 1.08), (0.38, 0.98), (0.48, 0.82), (0.5, 0.62), (0.5, 0.34)],
+             cabin: [(-0.40, 1.04), (-0.36, 1.64), (-0.30, 1.72), (0.07, 1.72), (0.22, 1.56), (0.28, 1.06)],
+             glass: [(-0.38, 1.10), (-0.345, 1.58), (-0.29, 1.66), (0.06, 1.66), (0.20, 1.52), (0.255, 1.10)],
+             front: (0.255, 1.10, 0.06, 1.66), rear: (-0.38, 1.10, -0.345, 1.58), roofY: 1.72, rails: true),
+    // 3 familiar
+    CarShape(body: [(-0.5, 0.32), (-0.5, 0.64), (-0.48, 0.92), (-0.32, 0.97), (0.0, 0.98), (0.20, 0.97), (0.38, 0.90), (0.48, 0.76), (0.5, 0.60), (0.5, 0.32)],
+             cabin: [(-0.46, 0.93), (-0.44, 1.46), (-0.37, 1.54), (0.04, 1.54), (0.20, 1.04), (0.25, 0.93)],
+             glass: [(-0.445, 0.98), (-0.425, 1.40), (-0.36, 1.48), (0.035, 1.48), (0.185, 1.06), (0.22, 0.98)],
+             front: (0.22, 1.02, 0.04, 1.53), rear: (-0.45, 0.96, -0.43, 1.44), roofY: 1.54, rails: true),
+    // 4 deportivo
+    CarShape(body: [(-0.5, 0.30), (-0.5, 0.56), (-0.47, 0.78), (-0.36, 0.86), (0.08, 0.86), (0.30, 0.80), (0.46, 0.68), (0.5, 0.54), (0.5, 0.30)],
+             cabin: [(-0.26, 0.82), (-0.12, 1.24), (-0.01, 1.32), (0.10, 1.30), (0.26, 0.86), (0.29, 0.82)],
+             glass: [(-0.245, 0.87), (-0.115, 1.20), (-0.01, 1.27), (0.09, 1.25), (0.24, 0.90), (0.265, 0.87)],
+             front: (0.26, 0.88, 0.10, 1.30), rear: (-0.26, 0.84, -0.12, 1.24), roofY: 1.32, rails: false)
+]
+
 final class Renderer3D: ObservableObject {
 
     let scene = SCNScene()
@@ -778,8 +818,11 @@ final class Renderer3D: ObservableObject {
     // MARK: - Modelos
 
     private func buildVehicle(kind: VehicleKind, w: CGFloat, l: CGFloat, body: RGB, accent: RGB,
-                              emergency: Bool = false, taxi: Bool = false, service: Int = -1, variant: Int = 0) -> SCNNode {
+                              emergency: Bool = false, taxi: Bool = false, service: Int = -1, variant: Int = 0, style: Int = 0) -> SCNNode {
         let root = SCNNode()
+        // Las patrullas de los Mossos son siempre SUV.
+        let carStyle = service == 1 ? 2 : abs(style) % carShapes.count
+        let carRoofY = carShapes[carStyle].roofY
         let bodyMat = mat(body.sk, shiny: 0.9)
         let bodyDark = mat(body.shade(0.8).sk, shiny: 0.6)
         let glass = mat(SKColor(red: 0.05, green: 0.09, blue: 0.14, alpha: 1), shiny: 1.0)
@@ -808,40 +851,31 @@ final class Renderer3D: ObservableObject {
         let wheelZs: [CGFloat]
         switch kind {
         case .car:
-            if service == 1 {
-                // Patrulla SUV de los Mossos: más alta, con techo largo y trasera casi vertical
-                func PS(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
-                let sk = "suv-\(Int(l * 20))-\(Int(w * 20))"
-                root.addChildNode(profileNode(sk + "b", PS([(-0.5, 0.34), (-0.5, 0.70), (-0.49, 1.00), (-0.42, 1.08), (-0.08, 1.10),
-                                                            (0.20, 1.08), (0.38, 0.98), (0.48, 0.82), (0.5, 0.62), (0.5, 0.34)]),
-                                              width: w, chamfer: 0.06, bodyMat))
-                root.addChildNode(profileNode(sk + "c", PS([(-0.40, 1.04), (-0.36, 1.64), (-0.30, 1.72), (0.07, 1.72), (0.22, 1.56), (0.28, 1.06)]),
-                                              width: w * 0.88, chamfer: 0.04, bodyDark))
-                root.addChildNode(profileNode(sk + "g", PS([(-0.38, 1.10), (-0.345, 1.58), (-0.29, 1.66), (0.06, 1.66), (0.20, 1.52), (0.255, 1.10)]),
-                                              width: w * 0.9, chamfer: 0, glass))
-                slab(w * 0.80, 0.05, hypot(l * 0.19, 0.62) + 0.02, tilt: -atan2(0.62, l * 0.19), y: 1.40, z: -l * 0.175, glass)
-                slab(w * 0.80, 0.05, hypot(l * 0.05, 0.60) + 0.02, tilt: atan2(0.60, l * 0.05), y: 1.34, z: l * 0.38, glass)
-                box(w * 1.006, 0.06, l * 0.74, 0, accentMat, y: 0.62)
-                wheelZs = [-l * 0.30, l * 0.30]
-            } else {
             func P(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
-            let ck = "car-\(Int(l * 20))-\(Int(w * 20))"
-            // Carrocería baja (capó, aletas y maletero) y cabina por encima
-            root.addChildNode(profileNode(ck + "b", P([(-0.5, 0.32), (-0.5, 0.60), (-0.485, 0.88), (-0.40, 0.95), (-0.10, 0.98),
-                                                      (0.18, 0.98), (0.38, 0.90), (0.48, 0.78), (0.5, 0.60), (0.5, 0.32)]),
-                                          width: w, chamfer: 0.06, bodyMat))
-            let cabinPts: [(CGFloat, CGFloat)] = [(-0.31, 0.92), (-0.18, 1.38), (-0.06, 1.52), (0.06, 1.52), (0.21, 1.02), (0.24, 0.92)]
-            root.addChildNode(profileNode(ck + "c", P(cabinPts), width: w * 0.88, chamfer: 0.04, bodyDark))
+            let sh = carShapes[carStyle]
+            let ck = "car\(carStyle)-\(Int(l * 20))-\(Int(w * 20))"
+            root.addChildNode(profileNode(ck + "b", P(sh.body), width: w, chamfer: 0.06, bodyMat))
+            root.addChildNode(profileNode(ck + "c", P(sh.cabin), width: w * 0.88, chamfer: 0.04, bodyDark))
             // Ventanillas laterales (más anchas que la cabina para asomar por los lados)
-            root.addChildNode(profileNode(ck + "g", P([(-0.29, 0.97), (-0.175, 1.36), (-0.07, 1.47), (0.05, 1.47), (0.185, 1.05), (0.21, 0.97)]),
-                                          width: w * 0.9, chamfer: 0, glass))
-            // Luneta y parabrisas inclinados
-            slab(w * 0.80, 0.05, hypot(l * 0.13, 0.46) + 0.02, tilt: atan2(0.46, l * 0.13), y: 1.15, z: l * 0.25, glass)
-            slab(w * 0.80, 0.05, hypot(l * 0.15, 0.50) + 0.02, tilt: -atan2(0.50, l * 0.15), y: 1.27, z: -l * 0.135, glass)
+            root.addChildNode(profileNode(ck + "g", P(sh.glass), width: w * 0.9, chamfer: 0, glass))
+            // Parabrisas y luneta inclinados según la carrocería
+            let f = sh.front
+            slab(w * 0.80, 0.05, hypot((f.0 - f.2) * l, f.3 - f.1) + 0.02, tilt: -atan2(f.3 - f.1, (f.0 - f.2) * l),
+                 y: (f.1 + f.3) / 2, z: -(f.0 + f.2) / 2 * l, glass)
+            let r = sh.rear
+            slab(w * 0.80, 0.05, hypot((r.2 - r.0) * l, r.3 - r.1) + 0.02, tilt: atan2(r.3 - r.1, (r.2 - r.0) * l),
+                 y: (r.1 + r.3) / 2, z: -(r.0 + r.2) / 2 * l, glass)
             // Franja lateral de color
             box(w * 1.006, 0.06, l * 0.74, 0, accentMat, y: 0.60)
-            wheelZs = [-l * 0.30, l * 0.30]
+            // Barras de techo y antena de aleta de tiburón
+            let trim = mat(SKColor(white: 0.10, alpha: 1), shiny: 0.4)
+            if sh.rails {
+                for sx in [-1.0, 1.0] as [CGFloat] {
+                    box(0.06, 0.07, l * 0.46, 0.02, trim, y: sh.roofY + 0.05, z: l * 0.05, x: sx * w * 0.36)
+                }
             }
+            box(0.08, 0.13, 0.26, 0.03, trim, y: sh.roofY + 0.06, z: l * 0.16)
+            wheelZs = [-l * 0.30, l * 0.30]
         case .van:
             func P(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
             let vk = "van-\(Int(l * 20))-\(Int(w * 20))"
@@ -869,6 +903,21 @@ final class Renderer3D: ObservableObject {
                 }
             }
             box(w, 0.28, l * 0.72, 0, accentMat, y: 1.55, z: l * 0.14)
+            // Detalles de cabina: parrilla, paragolpes, visera, retrovisores, chimenea y faldillas
+            let tdark = mat(SKColor(white: 0.06, alpha: 1), shiny: 0.4)
+            let chrome = mat(SKColor(white: 0.75, alpha: 1), shiny: 0.9)
+            box(w * 0.70, 0.55, 0.06, 0.02, tdark, y: 1.15, z: -l * 0.483)
+            box(w * 0.40, 0.06, 0.07, 0.01, chrome, y: 1.30, z: -l * 0.488)
+            box(w * 0.96, 0.18, 0.22, 0.05, tdark, y: 0.55, z: -l * 0.495)
+            box(w * 0.90, 0.08, 0.5, 0.02, bodyDark, y: 2.26, z: -l * 0.37)
+            for sx in [-1.0, 1.0] as [CGFloat] {
+                box(0.10, 0.60, 0.14, 0.02, tdark, y: 1.85, z: -l * 0.30, x: sx * (w / 2 + 0.10))
+                box(0.04, 0.5, 0.30, 0.01, tdark, y: 0.40, z: l * 0.46, x: sx * w * 0.44)
+            }
+            let stack = SCNNode(geometry: SCNCylinder(radius: 0.07, height: 1.7))
+            stack.geometry?.materials = [chrome]
+            stack.position = v3(w * 0.5 + 0.02, 2.15, -l * 0.25)
+            root.addChildNode(stack)
             wheelZs = [-l * 0.38, l * 0.18, l * 0.34]
         case .boss:
             let cargo = mat(SKColor(red: 0.20, green: 0.22, blue: 0.28, alpha: 1), shiny: 0.4)
@@ -926,6 +975,14 @@ final class Renderer3D: ObservableObject {
             wheelZs = []
         }
 
+        // Llantas de aleación y sombra de los pasos de rueda
+        let rimFaceMat = SCNMaterial()
+        rimFaceMat.lightingModel = .lambert
+        rimFaceMat.diffuse.contents = cached("rimface") { TextureFactory.wheelImage() }
+        let archMat = SCNMaterial()
+        archMat.lightingModel = .constant
+        archMat.diffuse.contents = cached("archshade") { TextureFactory.archImage() }
+        let bodyHalf: CGFloat = kind == .car ? w * 0.5 : w * 0.48
         for z in wheelZs {
             for side in [-1.0, 1.0] as [CGFloat] {
                 let cyl = SCNCylinder(radius: 0.38, height: 0.34)
@@ -934,7 +991,7 @@ final class Renderer3D: ObservableObject {
                 wheel.eulerAngles = v3(0, 0, .pi / 2)
                 wheel.position = v3(side * (w / 2 - 0.05), 0.38, z)
                 root.addChildNode(wheel)
-                let hubGeo = SCNCylinder(radius: 0.22, height: 0.37)
+                let hubGeo = SCNCylinder(radius: 0.22, height: 0.30)
                 hubGeo.materials = [hubMat]
                 let hub = SCNNode(geometry: hubGeo)
                 hub.eulerAngles = v3(0, 0, .pi / 2)
@@ -947,6 +1004,18 @@ final class Renderer3D: ObservableObject {
                 rim.eulerAngles = v3(0, 0, .pi / 2)
                 rim.position = v3(wheel.position.x + side * 0.17, wheel.position.y, z)
                 root.addChildNode(rim)
+                let faceGeo = SCNPlane(width: 0.56, height: 0.56)
+                faceGeo.materials = [rimFaceMat]
+                let face = SCNNode(geometry: faceGeo)
+                face.eulerAngles = v3(0, side > 0 ? .pi / 2 : -.pi / 2, 0)
+                face.position = v3(wheel.position.x + side * 0.176, wheel.position.y, z)
+                root.addChildNode(face)
+                let archGeo = SCNPlane(width: 1.04, height: 1.04)
+                archGeo.materials = [archMat]
+                let arch = SCNNode(geometry: archGeo)
+                arch.eulerAngles = v3(0, side > 0 ? .pi / 2 : -.pi / 2, 0)
+                arch.position = v3(side * (bodyHalf + 0.008), 0.42, z)
+                root.addChildNode(arch)
             }
         }
 
@@ -965,13 +1034,53 @@ final class Renderer3D: ObservableObject {
             box(w * 0.98, 0.14, 0.14, 0.05, dark, y: 0.40, z: -l / 2 - 0.02)
             box(w * 0.98, 0.14, 0.14, 0.05, dark, y: 0.40, z: l / 2 + 0.02)
             box(w * 0.46, 0.14, 0.05, 0.02, dark, y: 0.66, z: -l / 2 - 0.02)
-            box(w * 0.26, 0.13, 0.03, 0.01, mat(SKColor.white, shiny: 0.3), y: 0.52, z: l / 2 + 0.07)
+            if kind != .car && kind != .van {
+                box(w * 0.26, 0.13, 0.03, 0.01, mat(SKColor.white, shiny: 0.3), y: 0.52, z: l / 2 + 0.07)
+            }
             if kind == .car || kind == .van {
                 box(w * 0.74, 0.05, 0.04, 0, tail, y: 0.92, z: l / 2 + 0.01)
                 let mz: CGFloat = kind == .car ? -l * 0.20 : -l * 0.27
                 for side in [-1.0, 1.0] as [CGFloat] {
-                    box(0.14, 0.1, 0.2, 0.03, bodyDark, y: kind == .car ? (service == 1 ? 1.22 : 1.06) : 1.45, z: mz, x: side * (w / 2 + 0.08))
+                    box(0.14, 0.1, 0.2, 0.03, bodyDark, y: kind == .car ? carRoofY * 0.70 : 1.45, z: mz, x: side * (w / 2 + 0.08))
                 }
+            }
+        }
+
+        // Detalle realista de turismos y furgonetas: delantera, trasera con matrícula y costados
+        if kind == .car || kind == .van {
+            let plateSeed = Int(w * 977 + l * 31) % 97
+            let dstyle = kind == .van ? 5 : carStyle
+            let fm = SCNMaterial()
+            fm.lightingModel = .lambert
+            fm.diffuse.contents = cached("carfront\(dstyle)-\(plateSeed)") { TextureFactory.carFrontImage(style: dstyle, seed: plateSeed) }
+            let rm2 = SCNMaterial()
+            rm2.lightingModel = .lambert
+            rm2.diffuse.contents = cached("carrear\(dstyle)-\(plateSeed)") { TextureFactory.carRearImage(style: dstyle, seed: plateSeed) }
+            let fw = kind == .car ? w * 0.98 : w * 0.96
+            let fy: CGFloat = kind == .car ? 0.63 : 0.65
+            let frontPlane = SCNNode(geometry: SCNPlane(width: fw, height: 0.62))
+            frontPlane.geometry?.materials = [fm]
+            frontPlane.position = v3(0, fy, -l / 2 - 0.022)
+            frontPlane.eulerAngles = v3(0, .pi, 0)
+            root.addChildNode(frontPlane)
+            let rearPlane = SCNNode(geometry: SCNPlane(width: fw, height: 0.62))
+            rearPlane.geometry?.materials = [rm2]
+            rearPlane.position = v3(0, fy, l / 2 + 0.022)
+            root.addChildNode(rearPlane)
+            let sw = kind == .car ? l * 0.84 : l * 0.9
+            let sh2: CGFloat = kind == .car ? 0.64 : 1.7
+            let sy: CGFloat = kind == .car ? 0.66 : 1.18
+            let sm = SCNMaterial()
+            sm.lightingModel = .lambert
+            sm.diffuse.contents = cached("carside\(kind.rawValue)-\(Int(sw / sh2 * 10))") {
+                TextureFactory.carSideImage(van: kind == .van, aspect: sw / sh2)
+            }
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let sp = SCNNode(geometry: SCNPlane(width: sw, height: sh2))
+                sp.geometry?.materials = [sm]
+                sp.position = v3(side * ((kind == .car ? w * 0.5 : w * 0.48) + 0.006), sy, 0)
+                sp.eulerAngles = v3(0, side > 0 ? .pi / 2 : -.pi / 2, 0)
+                root.addChildNode(sp)
             }
         }
 
@@ -1023,15 +1132,15 @@ final class Renderer3D: ObservableObject {
         if taxi {
             let lit = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
             box(w * 0.34, 0.2, 0.3, 0.05, mat(lit, shiny: 0.4, emission: SKColor(red: 0.6, green: 0.55, blue: 0.3, alpha: 1)),
-                y: 1.64, z: 0)
+                y: kind == .car ? carRoofY + 0.12 : 1.64, z: 0)
         }
 
         // Luces de emergencia (ambulancia)
         if emergency {
             // Barra de luces pegada al techo: dos celdas rojas y dos azules que destellan por turnos (doble destello).
             // Posición de la barra según el vehículo: techo del coche, de la furgoneta o de la cabina.
-            let roofY: CGFloat = kind == .car ? (service == 1 ? 1.78 : 1.55) : (kind == .truck ? 2.22 : (kind == .bike ? 2.5 : 2.33))
-            let barZ: CGFloat = kind == .car ? (service == 1 ? l * 0.12 : 0) : (kind == .truck ? -l * 0.38 : (kind == .bike ? l * 0.1 : l * 0.05))
+            let roofY: CGFloat = kind == .car ? carRoofY + 0.03 : (kind == .truck ? 2.22 : (kind == .bike ? 2.5 : 2.33))
+            let barZ: CGFloat = kind == .car ? (carShapes[carStyle].rails ? l * 0.10 : 0) : (kind == .truck ? -l * 0.38 : (kind == .bike ? l * 0.1 : l * 0.05))
             let base = SCNNode(geometry: SCNBox(width: w * 0.74, height: 0.1, length: 0.36, chamferRadius: 0.03))
             base.geometry?.materials = [mat(SKColor(white: 0.08, alpha: 1), shiny: 0.5)]
             base.position = v3(0, roofY + 0.05, barZ)
@@ -1310,12 +1419,22 @@ final class Renderer3D: ObservableObject {
         return node
     }
 
+    /// Carrocería de turismo de cada coche del jugador.
+    private func playerStyle(_ id: String) -> Int {
+        switch id {
+        case "urbano", "cometa": return 1
+        case "deportivo", "relampago": return 4
+        case "saltarin", "blindado": return 2
+        default: return 0
+        }
+    }
+
     private func buildPlayer(_ game: GameScene) {
         playerNode?.removeFromParentNode()
         let car = game.car
         let w = laneUnits * 0.6
         let l = w * car.kind.length
-        let node = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent)
+        let node = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent, style: playerStyle(car.id))
         node.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
         headlightZ = -l / 2
         buildPlayerFx(node, w: w, l: l)
@@ -1324,7 +1443,7 @@ final class Renderer3D: ObservableObject {
         ghostNode?.removeFromParentNode()
         ghostNode = nil
         if !game.ghostTrack.isEmpty {
-            let ghost = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent)
+            let ghost = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent, style: playerStyle(car.id))
             ghost.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
             ghost.opacity = 0.32
             ghost.isHidden = true
@@ -1530,7 +1649,7 @@ final class Renderer3D: ObservableObject {
                 node = existing
             } else {
                 node = buildVehicle(kind: c.kind, w: c.w * k, l: c.l * k, body: c.body, accent: c.accent,
-                                    emergency: c.emergency, taxi: c.taxi, service: c.service, variant: c.variant)
+                                    emergency: c.emergency, taxi: c.taxi, service: c.service, variant: c.variant, style: c.style)
                 entities.addChildNode(node)
                 carNodes[c.id] = node
             }

@@ -97,6 +97,8 @@ final class Vehicle {
     var service = -1
     /// Variante de la patrulla (0 SUV, 1 SUV de Trànsit, 2 furgón blanco, 3 furgón azul, 4 moto).
     var variant = 0
+    /// Carrocería del turismo (0 berlina, 1 compacto, 2 SUV, 3 familiar, 4 deportivo).
+    var style = 0
     /// Taxi (amarillo, con cartel en el techo): protesta más con la bocina.
     var taxi = false
     /// Ladrón que huye de la policía: va más lento que el tráfico y cambia de carril sin avisar.

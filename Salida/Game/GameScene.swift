@@ -1042,6 +1042,7 @@ final class GameScene: SKScene {
         vehicle.accent = colors.1
         vehicle.emergency = emergency
         vehicle.taxi = taxi
+        vehicle.style = taxi ? 0 : [0, 0, 1, 1, 1, 2, 2, 3, 4].randomElement() ?? 0
         vehicle.body = bodyColor
         vehicle.accent = accentColor
         if kind == .bike {
@@ -2552,6 +2553,7 @@ struct Snapshot3D {
         let taxi: Bool
         let service: Int
         let variant: Int
+        let style: Int
         /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
         let signal: Int
     }
@@ -2639,14 +2641,14 @@ extension GameScene {
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
-                           flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, signal: v.warn > 0 ? v.swerveDir : 0)
+                           flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, style: v.style, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         if chaserOn {
             s.cars.append(Snapshot3D.Car(id: ObjectIdentifier(chaser), x: chaser.position.x, y: chaser.position.y,
                                          w: chaser.size.width, l: chaser.size.height, kind: .car,
                                          body: RGB(0.96, 0.97, 0.98), accent: RGB(0.08, 0.14, 0.45),
                                          alpha: 1, rot: chaser.zRotation, emergency: true, flash: false,
-                                         taxi: false, service: 1, variant: chaserVariant, signal: 0))
+                                         taxi: false, service: 1, variant: chaserVariant, style: 2, signal: 0))
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
