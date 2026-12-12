@@ -891,9 +891,13 @@ final class GameScene: SKScene {
                 // Fila de aviso: panel de chevrones y flecha, sin conos todavía.
                 placeHazard(kind: closed == 0 ? .panelR : .panelL, lane: closed, gap: gap, offset: laneW * 0.9)
             } else {
+                // Tres conos sueltos por fila, en línea diagonal y siempre dentro del carril cortado.
                 let steps = max(1, closeTotal - 3)
-                let t = min(1, max(0, CGFloat(done - 1) / CGFloat(steps)))
-                placeHazard(kind: .cones, lane: closed, gap: gap, dx: outer * laneW * (0.32 - 0.64 * t))
+                for j in 0..<3 {
+                    let p = min(1, max(0, (CGFloat(done - 1) + CGFloat(j) / 3) / CGFloat(steps)))
+                    placeHazard(kind: .cones, lane: closed, gap: gap,
+                                offset: (CGFloat(j) - 1) * gap / 3, dx: outer * laneW * (0.3 - 0.6 * p))
+                }
             }
             // Flechas de desvío antes de un carril cerrado, como en las autopistas.
             if done <= 1 {
@@ -1808,7 +1812,7 @@ final class GameScene: SKScene {
             sz = CGSize(width: laneW * 0.72, height: laneW * 1.0)
             tex = texture("ramp") { TextureFactory.rampImage() }
         case .cones:
-            sz = CGSize(width: laneW * 0.86, height: laneW * 0.54)
+            sz = CGSize(width: laneW * 0.26, height: laneW * 0.26)
             tex = texture("cones") { TextureFactory.conesImage() }
         case .oil:
             sz = CGSize(width: laneW * 0.92, height: laneW * 0.68)

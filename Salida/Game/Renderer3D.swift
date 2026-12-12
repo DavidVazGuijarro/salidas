@@ -1101,33 +1101,22 @@ final class Renderer3D: ObservableObject {
             fillNode.eulerAngles = v3(angle * 0.9, 0, 0)
             root.addChildNode(fillNode)
         case 3:
-            // Obras: tres conos naranjas con banda blanca
-            let orange = mat(SKColor(red: 1.0, green: 0.45, blue: 0.08, alpha: 1), shiny: 0.5)
+            // Cono de obras suelto, con banda reflectante
+            let orange = mat(SKColor(red: 1.0, green: 0.4, blue: 0.08, alpha: 1), shiny: 0.5)
             let white = mat(SKColor(white: 0.95, alpha: 1), shiny: 0.4)
             let base = mat(SKColor(white: 0.1, alpha: 1), shiny: 0.2)
-            for x in [-1.0, 0.0, 1.0] as [CGFloat] {
-                let b = SCNNode(geometry: SCNBox(width: 0.75, height: 0.08, length: 0.75, chamferRadius: 0.03))
-                b.geometry?.materials = [base]
-                b.position = v3(x * w * 0.3, 0.04, 0)
-                root.addChildNode(b)
-                let cone = SCNNode(geometry: SCNCone(topRadius: 0.06, bottomRadius: 0.3, height: 1.0))
-                cone.geometry?.materials = [orange]
-                cone.position = v3(x * w * 0.3, 0.58, 0)
-                root.addChildNode(cone)
-                let band = SCNNode(geometry: SCNCone(topRadius: 0.13, bottomRadius: 0.18, height: 0.2))
-                band.geometry?.materials = [white]
-                band.position = v3(x * w * 0.3, 0.68, 0)
-                root.addChildNode(band)
-                if x == 0 {
-                    // Baliza ámbar intermitente sobre el cono central
-                    let amber = SKColor(red: 1, green: 0.62, blue: 0.05, alpha: 1)
-                    let lamp = SCNNode(geometry: SCNSphere(radius: 0.17))
-                    lamp.geometry?.materials = [mat(amber, shiny: 0.2, emission: amber)]
-                    lamp.position = v3(0, 1.22, 0)
-                    lamp.runAction(.repeatForever(.sequence([.fadeOpacity(to: 0.15, duration: 0.35), .fadeOpacity(to: 1, duration: 0.35)])))
-                    root.addChildNode(lamp)
-                }
-            }
+            let b = SCNNode(geometry: SCNBox(width: 0.7, height: 0.06, length: 0.7, chamferRadius: 0.03))
+            b.geometry?.materials = [base]
+            b.position = v3(0, 0.03, 0)
+            root.addChildNode(b)
+            let cone = SCNNode(geometry: SCNCone(topRadius: 0.06, bottomRadius: 0.27, height: 1.0))
+            cone.geometry?.materials = [orange]
+            cone.position = v3(0, 0.56, 0)
+            root.addChildNode(cone)
+            let band = SCNNode(geometry: SCNCone(topRadius: 0.12, bottomRadius: 0.17, height: 0.22))
+            band.geometry?.materials = [white]
+            band.position = v3(0, 0.68, 0)
+            root.addChildNode(band)
         case 10, 11:
             // Panel direccional de chevrones sobre un poste
             let postMat = mat(SKColor(white: 0.25, alpha: 1), shiny: 0.3)
@@ -1145,6 +1134,15 @@ final class Renderer3D: ObservableObject {
             let boardNode = SCNNode(geometry: board)
             boardNode.position = v3(0, 1.35, 0)
             root.addChildNode(boardNode)
+            // Balizas ámbar intermitentes sobre el panel
+            let amber = SKColor(red: 1, green: 0.62, blue: 0.05, alpha: 1)
+            for lx in [-0.8, 0.8] as [CGFloat] {
+                let lamp = SCNNode(geometry: SCNSphere(radius: 0.13))
+                lamp.geometry?.materials = [mat(amber, shiny: 0.2, emission: amber)]
+                lamp.position = v3(lx, 1.85, 0)
+                lamp.runAction(.repeatForever(.sequence([.fadeOpacity(to: 0.15, duration: 0.35), .fadeOpacity(to: 1, duration: 0.35)])))
+                root.addChildNode(lamp)
+            }
         case 5:
             // Peaje: dos casetas laterales y un dintel azul
             let booth = mat(SKColor(white: 0.78, alpha: 1), shiny: 0.4)
