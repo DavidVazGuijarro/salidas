@@ -941,7 +941,13 @@ final class GameScene: SKScene {
                 let edge = sLane < 0.5 ? 0 : 3
                 closedLane = edge
                 closeRows = 6
-                openExtraLane(14)
+                if edge == 3 {
+                    // El carril cerrado de la derecha y el arcén abierto juntos no tienen sentido.
+                    extraTime = 0
+                    if targetLane > 3 && !exitOpen { targetLane = 3 }
+                } else {
+                    openExtraLane(14)
+                }
                 rowsSinceSpecial = 0
                 emit(.banner("Carril cerrado por obras", .info))
             }
@@ -1084,7 +1090,7 @@ final class GameScene: SKScene {
 
     /// Abre el arcén como carril adicional durante unos segundos para aliviar el tráfico.
     private func openExtraLane(_ seconds: Double) {
-        guard exitNode == nil, stageTime < stageDuration - 10, !inTunnel else { return }
+        guard exitNode == nil, stageTime < stageDuration - 10, !inTunnel, closedLane != 3 else { return }
         if extraTime <= 0 { emit(.banner("Arcén abierto: carril adicional", .good)) }
         extraTime = max(extraTime, seconds)
         extraWarned = false
