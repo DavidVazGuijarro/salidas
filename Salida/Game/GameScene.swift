@@ -1928,14 +1928,11 @@ final class GameScene: SKScene {
                 floatText("¡Arrasado! +40", at: at, color: SKColor(red: 1, green: 0.6, blue: 0.2, alpha: 1), fontSize: 20)
                 return
             }
-            launch = min(launch, 0.62)
-            combo = 0
-            comboTimer = 0
-            emit(.combo(0, 0))
-            shake(0.45)
-            haptic(heavy: false)
-            engine?.play(.thud)
+            // Los conos son una barrera: chocar quita una vida y te saca del carril cortado.
+            if invulnerable > 0 { return }
+            if h.lane == 0 { targetLane = 1 } else if h.lane == 3 { targetLane = 2 }
             floatText("¡Obras!", at: at, color: SKColor(red: 1, green: 0.6, blue: 0.2, alpha: 1), fontSize: 20)
+            hurt()
         case .ramp:
             startJump(big: true)
         }
@@ -2010,7 +2007,7 @@ final class GameScene: SKScene {
             slipPushTime -= dt
             if slipPushTime <= 0 {
                 let next = targetLane + slipPushDir
-                if next >= (extraL > 0 ? -1 : 0) && next <= ((exitOpen || extraR > 0) ? 4 : 3) {
+                if next >= (extraL > 0 ? -1 : 0) && next <= ((exitOpen || extraR > 0) ? 4 : 3) && !laneClosedForPlayer(next) {
                     targetLane = next
                     floatText("¡Derrape!", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
                               color: SKColor(red: 1, green: 0.8, blue: 0.4, alpha: 1), fontSize: 20)
@@ -2229,12 +2226,28 @@ final class GameScene: SKScene {
     // MARK: - Entrada
 
     /// Mueve un carril a la izquierda (-1) o a la derecha (+1).
+    /// El carril está cortado si hay un corte activo o quedan conos/paneles de obras por delante en él.
+    private func laneClosedForPlayer(_ lane: Int) -> Bool {
+        if closedLane == lane { return true }
+        for h in hazards where h.lane == lane && (h.kind == .cones || h.kind == .panelL || h.kind == .panelR) {
+            if h.node.position.y > player.position.y - laneW * 0.8 { return true }
+        }
+        return false
+    }
+
     func requestMove(_ delta: Int) {
         guard running, !finished, !dying, !isPaused else { return }
         let maxLane = (exitOpen || extraR > 0) ? 4 : 3
         let minLane = extraL > 0 ? -1 : 0
         let next = targetLane + delta
         guard next >= minLane, next <= maxLane else { return }
+        // Un carril cortado por obras no se puede invadir.
+        guard !laneClosedForPlayer(next) else {
+            if hapticsOn { Haptics.selection() }
+            floatText("Carril cortado", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                      color: SKColor(red: 1, green: 0.6, blue: 0.2, alpha: 1), fontSize: 18)
+            return
+        }
         targetLane = next
         onAction?(0)
         if hapticsOn { Haptics.selection() }
