@@ -516,9 +516,6 @@ final class Renderer3D: ObservableObject {
         var g = SplitMix64(seed: seed &+ 99)
         func r() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
         let trunkMat = mat(SKColor(red: 0.30, green: 0.20, blue: 0.12, alpha: 1), shiny: 0.1)
-        let leafA = mat(style.deco.sk, shiny: 0.2)
-        let leafB = mat(style.deco.shade(1.25).sk, shiny: 0.2)
-        let leafC = mat(style.deco.shade(0.78).sk, shiny: 0.2)
         let conifer = ["Nieve", "Montaña", "Campo"].contains(style.name)
         let desert = style.name == "Desierto"
         let cactusMat = mat(SKColor(red: 0.26, green: 0.46, blue: 0.24, alpha: 1), shiny: 0.2)
@@ -1043,7 +1040,6 @@ final class Renderer3D: ObservableObject {
             #endif
             let shape = SCNShape(path: bp, extrusionDepth: width)
             shape.chamferRadius = chamfer
-            shape.flatness = 0.03
             profileCache[key] = shape
             geo = (shape.copy() as? SCNGeometry) ?? shape
         }

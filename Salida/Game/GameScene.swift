@@ -979,34 +979,21 @@ final class GameScene: SKScene {
         clearUnder(lane: lane, y: y, halfHeight: sz.height / 2)
         // Se conserva el sorteo para no alterar la ruta diaria; las ambulancias ya solo son prioritarias.
         _ = Double.random(in: 0..<1, using: &rng)
-        let emergency = false
+        let emergency = false  // las luces de emergencia solo las llevan los vehículos prioritarios
         // Algunos coches del tráfico son taxis (el sorteo se hace siempre para no alterar la ruta diaria).
         let taxiDraw = Double.random(in: 0..<1, using: &rng)
         let taxi = kind == .car && taxiDraw < 0.10
-        var bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : (taxi ? RGB(0.97, 0.78, 0.10) : colors.0)
-        var accentColor = emergency ? RGB(0.85, 0.12, 0.14) : (taxi ? RGB(0.07, 0.07, 0.08) : colors.1)
+        var bodyColor = taxi ? RGB(0.97, 0.78, 0.10) : colors.0
+        var accentColor = taxi ? RGB(0.07, 0.07, 0.08) : colors.1
         if kind == .boss {
             bodyColor = RGB(0.62, 0.10, 0.12)
             accentColor = RGB(0.98, 0.78, 0.10)
         }
-        let tex = texture("v-\(kind.rawValue)-\(emergency ? "amb" : (taxi ? "taxi" : (kind == .boss ? "boss" : String(idx))))") {
+        let tex = texture("v-\(kind.rawValue)-\(taxi ? "taxi" : (kind == .boss ? "boss" : String(idx)))") {
             TextureFactory.vehicleImage(size: sz, body: bodyColor, accent: accentColor, kind: kind)
         }
         let node = SKSpriteNode(texture: tex, size: sz)
         node.position = CGPoint(x: laneX(lane), y: y)
-        if emergency {
-            for (i, col) in [SKColor.red, SKColor.blue].enumerated() {
-                let light = SKSpriteNode(color: col, size: CGSize(width: sz.width * 0.30, height: sz.width * 0.12))
-                light.position = CGPoint(x: (i == 0 ? -1 : 1) * sz.width * 0.18, y: sz.height * 0.2)
-                light.zPosition = 1
-                light.alpha = i == 0 ? 1 : 0.1
-                light.run(SKAction.repeatForever(SKAction.sequence([
-                    SKAction.fadeAlpha(to: i == 0 ? 0.1 : 1, duration: 0.18),
-                    SKAction.fadeAlpha(to: i == 0 ? 1 : 0.1, duration: 0.18)
-                ])))
-                node.addChild(light)
-            }
-        }
         vehiclesNode.addChild(node)
         let vehicle = Vehicle(node: node, kind: kind, laneIndex: lane)
         vehicle.body = colors.0
@@ -1103,7 +1090,6 @@ final class GameScene: SKScene {
     private func spawnPriority() {
         let service = Int.random(in: 0..<3)
         let kind: VehicleKind = service == 0 ? .van : (service == 1 ? .car : .truck)
-        let names = ["Ambulancia", "Policía", "Bomberos"]
         let bodies = [RGB(0.96, 0.96, 0.97), RGB(0.93, 0.94, 0.97), RGB(0.80, 0.09, 0.10)]
         let accents = [RGB(0.85, 0.12, 0.14), RGB(0.10, 0.22, 0.62), RGB(0.97, 0.80, 0.15)]
         let lane = min(3, max(0, targetLane))
