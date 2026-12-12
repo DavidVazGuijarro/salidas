@@ -89,6 +89,8 @@ final class Vehicle {
     var swerving = false
     var didSwerve = false
     var warn = 0.0
+    /// Vehículo prioritario (ambulancia, policía, bomberos): viene por detrás más rápido que el jugador.
+    var priority = false
     /// Carril del jugador al acercarse y si se ha movido para esquivarlo.
     var watchLane = -1
     var moved = false

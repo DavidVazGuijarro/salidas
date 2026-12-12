@@ -448,14 +448,14 @@ private struct RainDrops: View {
         TimelineView(.animation) { timeline in
             Canvas { ctx, size in
                 let t = timeline.date.timeIntervalSinceReferenceDate
-                for i in 0..<18 {
+                for i in 0..<7 {
                     let n = Double(i)
                     let cycle = 3.0 + 2.5 * hash(n * 3.1)
                     let life = (t / cycle + hash(n * 1.7)).truncatingRemainder(dividingBy: 1)
                     let x = hash(n * 7.3) * size.width
                     let y = hash(n * 5.9) * size.height * 0.85 + life * 46
-                    let r = 3 + 5 * hash(n * 2.2)
-                    let alpha = sin(life * .pi) * 0.38
+                    let r = 2 + 3 * hash(n * 2.2)
+                    let alpha = sin(life * .pi) * 0.24
                     let rect = CGRect(x: x - r, y: y - r * 1.3, width: r * 2, height: r * 2.6)
                     ctx.fill(Path(ellipseIn: rect), with: .color(.white.opacity(alpha * 0.55)))
                     ctx.fill(Path(ellipseIn: rect.insetBy(dx: r * 0.55, dy: r * 0.7).offsetBy(dx: -r * 0.2, dy: -r * 0.3)),

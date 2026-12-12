@@ -514,16 +514,16 @@ final class Renderer3D: ObservableObject {
             sky = RGB(0.42, 0.47, 0.54)
             fogStart = 26; fogEnd = 85; ambient = 480; sun = 420
             let rain = SCNParticleSystem()
-            rain.birthRate = 900
+            rain.birthRate = 380
             rain.particleLifeSpan = 0.7
             rain.particleVelocity = 46
             rain.emittingDirection = v3(0, -1, 0)
             rain.spreadingAngle = 4
             rain.emitterShape = SCNBox(width: 46, height: 0.1, length: 70, chamferRadius: 0)
             rain.particleImage = TextureFactory.dropImage()
-            rain.particleSize = 0.07
-            rain.stretchFactor = 0.18
-            rain.particleColor = SKColor(white: 1, alpha: 0.5)
+            rain.particleSize = 0.035
+            rain.stretchFactor = 0.4
+            rain.particleColor = SKColor(white: 1, alpha: 0.22)
             rain.blendMode = .alpha
             let node = SCNNode()
             node.position = v3(0, 24, -18)
@@ -680,10 +680,12 @@ final class Renderer3D: ObservableObject {
         // Luces de emergencia (ambulancia)
         if emergency {
             // Barra de luces pegada al techo: dos celdas rojas y dos azules que destellan por turnos (doble destello).
-            let roofY: CGFloat = 2.06
+            // Posición de la barra según el vehículo: techo del coche, de la furgoneta o de la cabina.
+            let roofY: CGFloat = kind == .car ? 1.58 : (kind == .truck ? 2.22 : 2.06)
+            let barZ: CGFloat = kind == .car ? l * 0.06 : (kind == .truck ? -l * 0.38 : -l * 0.12)
             let base = SCNNode(geometry: SCNBox(width: w * 0.74, height: 0.1, length: 0.36, chamferRadius: 0.03))
             base.geometry?.materials = [mat(SKColor(white: 0.08, alpha: 1), shiny: 0.5)]
-            base.position = v3(0, roofY + 0.05, -l * 0.12)
+            base.position = v3(0, roofY + 0.05, barZ)
             root.addChildNode(base)
             let colors = [SKColor(red: 1, green: 0.08, blue: 0.08, alpha: 1), SKColor(red: 0.1, green: 0.35, blue: 1, alpha: 1)]
             for (i, col) in colors.enumerated() {
@@ -694,7 +696,7 @@ final class Renderer3D: ObservableObject {
                     let x = sign * w * (0.09 + 0.19 * CGFloat(cell))
                     let off = SCNNode(geometry: SCNBox(width: w * 0.17, height: 0.12, length: 0.3, chamferRadius: 0.03))
                     off.geometry?.materials = [mat(dim, shiny: 0.8)]
-                    off.position = v3(x, roofY + 0.14, -l * 0.12)
+                    off.position = v3(x, roofY + 0.14, barZ)
                     root.addChildNode(off)
                     let on = SCNNode(geometry: SCNBox(width: w * 0.17, height: 0.12, length: 0.3, chamferRadius: 0.03))
                     on.geometry?.materials = [mat(col, shiny: 0.8, emission: col)]
@@ -702,7 +704,7 @@ final class Renderer3D: ObservableObject {
                     lit.addChildNode(on)
                 }
                 let halo = glowSprite(col, size: 3.2)
-                halo.position = v3(sign * w * 0.19, roofY + 0.3, -l * 0.12)
+                halo.position = v3(sign * w * 0.19, roofY + 0.3, barZ)
                 lit.addChildNode(halo)
                 lit.isHidden = i != 0
                 let pulse = SCNAction.sequence([.unhide(), .wait(duration: 0.07), .hide(), .wait(duration: 0.07),

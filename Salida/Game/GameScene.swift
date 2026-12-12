@@ -206,6 +206,11 @@ final class GameScene: SKScene {
     private var exitStation = false
     /// Hora punta: tiempo restante con puntos x2.
     private var rushTime = 0.0
+    /// Vehículos prioritarios: cuenta atrás, vehículo actual, su carril y pitido de aviso.
+    private var priorityIn = 30.0
+    private var priorityVehicle: Vehicle?
+    private var priorityLane = -1
+    private var priorityBeep = 0.0
 
     private var hudAcc = 0.0
     private var lastScore = -1
@@ -515,7 +520,7 @@ final class GameScene: SKScene {
             node.addChild(beam)
             beamNode = beam
         case .rain:
-            let tint = SKSpriteNode(color: SKColor(red: 0.05, green: 0.08, blue: 0.14, alpha: 0.28), size: size)
+            let tint = SKSpriteNode(color: SKColor(red: 0.05, green: 0.08, blue: 0.14, alpha: 0.16), size: size)
             tint.anchorPoint = .zero
             node.addChild(tint)
             let rain = SKEmitterNode()
@@ -573,6 +578,9 @@ final class GameScene: SKScene {
             v.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
         vehicles.removeAll()
+        priorityVehicle = nil
+        priorityLane = -1
+        priorityIn = Double.random(in: 25...40)
         for c in coins {
             c.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
@@ -665,6 +673,7 @@ final class GameScene: SKScene {
 
         let rel = roadSpeed * closing * cdt
         for v in vehicles { v.node.position.y -= rel }
+        priorityLogic(dt, rel)
         updateBikes(dt)
         updateCoins(rel, cdt)
         updatePickups(rel)
@@ -791,6 +800,7 @@ final class GameScene: SKScene {
         // Más tráfico: filas más juntas y casi siempre dos coches por fila.
         var gap = max(laneW * 2.9, (330 - CGFloat(min(level, 10)) * 16) * unit)
         if rushTime > 0 { gap = max(laneW * 2.6, gap * 0.78) }
+        if priorityVehicle != nil { gap *= 1.5 }
         gap = max(gap, 0.5 * roadSpeed * closing)
         rowThreshold = gap
 
@@ -809,7 +819,9 @@ final class GameScene: SKScene {
         }
         // En una salida por la izquierda el carril 0 queda libre de tráfico.
         let closedNow: Int = (exitNode != nil && exitSide < 0) ? 0 : (closedLane ?? -1)
-        var order: [Int] = [0, 1, 2, 3].filter { $0 != closedNow }
+        // Con un vehículo prioritario en camino, su carril queda libre y hay menos tráfico.
+        let prioNow: Int = priorityVehicle != nil ? priorityLane : -1
+        var order: [Int] = [0, 1, 2, 3].filter { $0 != closedNow && $0 != prioNow }
         order.shuffle(using: &rng)
         blockedCount = min(blockedCount, order.count - 1)
         var blocked = Set(order.prefix(blockedCount))
@@ -930,7 +942,9 @@ final class GameScene: SKScene {
         let colors = CarCatalog.traffic[idx]
         let sz = vehicleSize(kind)
         clearUnder(lane: lane, y: y, halfHeight: sz.height / 2)
-        let emergency = kind == .van && Double.random(in: 0..<1, using: &rng) < 0.12
+        // Se conserva el sorteo para no alterar la ruta diaria; las ambulancias ya solo son prioritarias.
+        _ = Double.random(in: 0..<1, using: &rng)
+        let emergency = false
         var bodyColor = emergency ? RGB(0.96, 0.96, 0.97) : colors.0
         var accentColor = emergency ? RGB(0.85, 0.12, 0.14) : colors.1
         if kind == .boss {
@@ -974,10 +988,94 @@ final class GameScene: SKScene {
         vehicles.append(vehicle)
     }
 
+    // MARK: - Vehículos prioritarios
+
+    /// De vez en cuando llega por detrás una ambulancia, un coche de policía o un camión de
+    /// bomberos por el carril del jugador: hay que apartarse. El resto del tráfico se aparta también.
+    private func priorityLogic(_ dt: Double, _ rel: CGFloat) {
+        guard let pv = priorityVehicle else {
+            guard mode != .daily, stage >= 1, exitNode == nil, launch > 0.9, !dying, !airborne,
+                  stageTime > 4, stageTime < stageDuration - 9 else { return }
+            priorityIn -= dt
+            if priorityIn <= 0 { spawnPriority() }
+            return
+        }
+        let p = player.position
+        if pv.node.parent == nil || pv.node.position.y - pv.node.size.height / 2 > size.height + 40 {
+            pv.node.removeFromParent()
+            vehicles.removeAll { $0 === pv }
+            priorityVehicle = nil
+            priorityLane = -1
+            priorityIn = Double.random(in: 35...60)
+            return
+        }
+        pv.node.position.y += rel * 1.45
+        priorityBeep -= dt
+        if priorityBeep <= 0 && pv.node.position.y < p.y {
+            priorityBeep = 0.8
+            haptic(heavy: false)
+        }
+        if !pv.moved && !pv.hit && pv.node.position.y - pv.node.size.height / 2 > p.y + player.size.height / 2 {
+            pv.moved = true
+            score += 150
+            combo += 1
+            comboTimer = 4
+            emit(.combo(combo, 1))
+            floatText("¡Paso libre! +150", at: CGPoint(x: p.x, y: p.y + player.size.height),
+                      color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 22)
+            engine?.play(.coin)
+        }
+    }
+
+    private func spawnPriority() {
+        let service = Int.random(in: 0..<3)
+        let kind: VehicleKind = service == 0 ? .van : (service == 1 ? .car : .truck)
+        let names = ["Ambulancia", "Policía", "Bomberos"]
+        let bodies = [RGB(0.96, 0.96, 0.97), RGB(0.93, 0.94, 0.97), RGB(0.80, 0.09, 0.10)]
+        let accents = [RGB(0.85, 0.12, 0.14), RGB(0.10, 0.22, 0.62), RGB(0.97, 0.80, 0.15)]
+        let lane = min(3, max(0, targetLane))
+        let sz = vehicleSize(kind)
+        let tex = texture("v-\(kind.rawValue)-svc\(service)") {
+            TextureFactory.vehicleImage(size: sz, body: bodies[service], accent: accents[service], kind: kind)
+        }
+        let node = SKSpriteNode(texture: tex, size: sz)
+        node.position = CGPoint(x: laneX(lane), y: -sz.height / 2 - laneW * 9)
+        vehiclesNode.addChild(node)
+        let v = Vehicle(node: node, kind: kind, laneIndex: lane)
+        v.body = bodies[service]
+        v.accent = accents[service]
+        v.emergency = true
+        v.priority = true
+        v.passed = true
+        vehicles.append(v)
+        priorityVehicle = v
+        priorityLane = lane
+        priorityBeep = 0
+
+        // El tráfico que va por delante en ese carril se aparta hacia el arcén si puede.
+        for o in vehicles where o !== v && !o.hit && !o.swerving && o.kind != .boss
+            && o.laneIndex == lane && o.node.position.y > player.position.y {
+            let preferred = lane <= 1 ? -1 : 1
+            for dir in [preferred, -preferred] {
+                let to = lane + dir
+                if to >= 0, to <= 3,
+                   laneIsClear(to, around: o.node.position.y, half: o.node.size.height / 2, except: o) {
+                    o.swerving = true
+                    o.swerveTo = to
+                    o.didSwerve = true
+                    break
+                }
+            }
+        }
+        emit(.banner("¡\(names[service]) por detrás! Apártate de su carril", .bad))
+        engine?.play(.nearMiss)
+        haptic(heavy: true)
+    }
+
     /// Las motos avisan con los faros y se cuelan en el carril de al lado si está libre.
     private func updateBikes(_ dt: Double) {
         let p = player.position
-        for v in vehicles where v.kind == .bike && !v.hit {
+        for v in vehicles where (v.kind == .bike || v.swerving) && !v.hit {
             let vp = v.node.position
             if v.swerveDir != 0 && !v.didSwerve && v.warn <= 0 && !v.swerving
                 && vp.y - p.y < laneW * 7 && vp.y - p.y > laneW * 2.5 {
@@ -1243,7 +1341,7 @@ final class GameScene: SKScene {
                 handlePass(v)
             }
 
-            if vp.y + vs.height / 2 < -40 {
+            if vp.y + vs.height / 2 < -40 && !v.priority {
                 v.node.removeFromParent()
             } else {
                 remaining.append(v)
@@ -1419,7 +1517,7 @@ final class GameScene: SKScene {
 
     private var flyingHigh: Bool {
         guard airborne, airBig else { return false }
-        return sin(Double.pi * min(1, airElapsed / airDuration)) > 0.35
+        return sin(Double.pi * min(1, airElapsed / airDuration)) > 0.08
     }
 
     /// Aceite o agua: el coche pierde agarre y, además, el derrape lo saca de su carril.
