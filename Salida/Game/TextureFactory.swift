@@ -553,7 +553,7 @@ enum TextureFactory {
 
     /// Rotulación lateral: 0 ambulancia (Ambulància), 1 Mossos d'Esquadra, 2 Bombers.
     /// El fondo es transparente: se pega sobre la carrocería del color del servicio.
-    static func serviceDecalImage(service: Int, aspect: CGFloat) -> CGImage? {
+    static func serviceDecalImage(service: Int, aspect: CGFloat, variant: Int = 0) -> CGImage? {
         let W: CGFloat = 512
         let H = max(64, W / max(0.3, aspect))
         return render(size: CGSize(width: W, height: H), scale: 2) { ctx in
@@ -564,41 +564,61 @@ enum TextureFactory {
             let green = CGColor(red: 0.05, green: 0.52, blue: 0.34, alpha: 1)
             switch service {
             case 1:
-                // Banda azul superior y texto azul sobre el blanco; banda de paralelogramos roja y blanca abajo
-                ctx.setFillColor(blue)
-                ctx.move(to: CGPoint(x: 0, y: H * 0.80))
-                ctx.addLine(to: CGPoint(x: W, y: H * 0.93))
-                ctx.addLine(to: CGPoint(x: W, y: H))
-                ctx.addLine(to: CGPoint(x: 0, y: H))
-                ctx.closePath()
-                ctx.fillPath()
-                // Cuña azul en diagonal a la altura de las puertas, con un filete rojo
-                ctx.setFillColor(blue)
-                ctx.move(to: CGPoint(x: W * 0.36, y: H * 0.80))
-                ctx.addLine(to: CGPoint(x: W * 0.64, y: H * 0.80))
-                ctx.addLine(to: CGPoint(x: W * 0.58, y: H * 0.64))
-                ctx.addLine(to: CGPoint(x: W * 0.40, y: H * 0.64))
-                ctx.closePath()
-                ctx.fillPath()
-                ctx.setFillColor(red)
-                ctx.move(to: CGPoint(x: W * 0.34, y: H * 0.80))
-                ctx.addLine(to: CGPoint(x: W * 0.355, y: H * 0.80))
-                ctx.addLine(to: CGPoint(x: W * 0.395, y: H * 0.64))
-                ctx.addLine(to: CGPoint(x: W * 0.38, y: H * 0.64))
-                ctx.closePath()
-                ctx.fillPath()
-                // Distintivo 112 en la aleta trasera
-                let rd = CGRect(x: W * 0.04, y: H * 0.50, width: min(W, H) * 0.20, height: min(W, H) * 0.20)
+                // Mossos: 0 y 1 patrulla SUV (la 1 con frontal amarillo de Trànsit), 2 furgón blanco, 3 furgón azul oscuro
+                let ink: CGColor = variant == 3 ? white : blue
+                if variant != 3 {
+                    ctx.setFillColor(blue)
+                    ctx.move(to: CGPoint(x: 0, y: H * 0.80))
+                    ctx.addLine(to: CGPoint(x: W, y: H * 0.93))
+                    ctx.addLine(to: CGPoint(x: W, y: H))
+                    ctx.addLine(to: CGPoint(x: 0, y: H))
+                    ctx.closePath()
+                    ctx.fillPath()
+                    // Cuña azul en diagonal a la altura de las puertas, con un filete rojo
+                    ctx.move(to: CGPoint(x: W * 0.36, y: H * 0.80))
+                    ctx.addLine(to: CGPoint(x: W * 0.64, y: H * 0.80))
+                    ctx.addLine(to: CGPoint(x: W * 0.58, y: H * 0.64))
+                    ctx.addLine(to: CGPoint(x: W * 0.40, y: H * 0.64))
+                    ctx.closePath()
+                    ctx.fillPath()
+                    ctx.setFillColor(red)
+                    ctx.move(to: CGPoint(x: W * 0.34, y: H * 0.80))
+                    ctx.addLine(to: CGPoint(x: W * 0.355, y: H * 0.80))
+                    ctx.addLine(to: CGPoint(x: W * 0.395, y: H * 0.64))
+                    ctx.addLine(to: CGPoint(x: W * 0.38, y: H * 0.64))
+                    ctx.closePath()
+                    ctx.fillPath()
+                }
+                if variant == 1 {
+                    // Patrulla de Trànsit: aleta delantera y paragolpes amarillos, franja amarilla bajo la cuña
+                    ctx.setFillColor(yellow)
+                    ctx.fill(CGRect(x: W * 0.82, y: 0, width: W * 0.18, height: H * 0.78))
+                    ctx.fill(CGRect(x: 0, y: 0, width: W * 0.04, height: H * 0.78))
+                    ctx.move(to: CGPoint(x: W * 0.40, y: H * 0.64))
+                    ctx.addLine(to: CGPoint(x: W * 0.60, y: H * 0.64))
+                    ctx.addLine(to: CGPoint(x: W * 0.55, y: H * 0.56))
+                    ctx.addLine(to: CGPoint(x: W * 0.42, y: H * 0.56))
+                    ctx.closePath()
+                    ctx.fillPath()
+                }
+                // Distintivo 112
+                let rd = CGRect(x: W * 0.05, y: H * 0.50, width: min(W, H) * 0.20, height: min(W, H) * 0.20)
                 ctx.setFillColor(white)
                 ctx.fillEllipse(in: rd)
                 drawFitText(ctx, "112", center: CGPoint(x: rd.midX, y: rd.midY), maxWidth: rd.width * 0.7,
                             maxSize: rd.height * 0.4, color: CGColor(gray: 0.1, alpha: 1))
-                drawFitText(ctx, "mossos d'esquadra", center: CGPoint(x: W * 0.52, y: H * 0.46), maxWidth: W * 0.62,
-                            maxSize: H * 0.26, color: blue)
-                drawFitText(ctx, "policia", center: CGPoint(x: W * 0.18, y: H * 0.64), maxWidth: W * 0.18,
-                            maxSize: H * 0.14, color: blue)
-                checkerBand(ctx, x0: W * 0.16, x1: W * 0.86, y: H * 0.20, h: H * 0.2, cell: W * 0.045,
-                            slant: H * 0.1, a: red, b: white)
+                drawFitText(ctx, "mossos d'esquadra", center: CGPoint(x: W * 0.50, y: H * (variant == 3 ? 0.40 : 0.46)),
+                            maxWidth: W * 0.62, maxSize: H * 0.26, color: ink)
+                drawFitText(ctx, "policia", center: CGPoint(x: W * (variant == 1 ? 0.91 : 0.20), y: H * 0.66),
+                            maxWidth: W * 0.14, maxSize: H * 0.12, color: variant == 1 ? blue : ink)
+                if variant == 3 {
+                    // Furgón de ARRO/BRIMO: faldón con banda roja y blanca
+                    checkerBand(ctx, x0: W * 0.04, x1: W * 0.96, y: H * 0.07, h: H * 0.10, cell: W * 0.04,
+                                slant: H * 0.05, a: red, b: white)
+                } else {
+                    checkerBand(ctx, x0: W * 0.16, x1: W * 0.86, y: H * 0.20, h: H * 0.2, cell: W * 0.045,
+                                slant: H * 0.1, a: red, b: white)
+                }
             case 0:
                 // Franjas verdes en diagonal, cruz azul de la vida, texto y banda inferior roja y amarilla
                 ctx.setFillColor(green)
@@ -681,7 +701,7 @@ enum TextureFactory {
     }
 
     /// Rotulación trasera (la cara que más se ve desde la cámara): chevrones y siglas.
-    static func serviceRearImage(service: Int, aspect: CGFloat) -> CGImage? {
+    static func serviceRearImage(service: Int, aspect: CGFloat, variant: Int = 0) -> CGImage? {
         let W: CGFloat = 256
         let H = max(48, W / max(0.3, aspect))
         return render(size: CGSize(width: W, height: H), scale: 2) { ctx in

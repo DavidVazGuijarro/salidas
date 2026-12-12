@@ -153,6 +153,7 @@ final class GameScene: SKScene {
     private var chaserGap: CGFloat = 2.3
     private var chaserNear = 0.0
     private var chaserLane = 1
+    private var chaserVariant = 0
     private var deathReason = "Fin del viaje"
     // Policía: aviso por no cambiar de carril y órdenes de arrimarse al arcén
     private var sameLaneTime = 0.0
@@ -610,6 +611,7 @@ final class GameScene: SKScene {
         priorityLane = -1
         priorityIn = Double.random(in: 10...16)
         chaserOn = false
+        chaserVariant = Int.random(in: 0..<2)
         chaserNear = 0
         deathReason = "Fin del viaje"
         sameLaneTime = 0
@@ -1181,13 +1183,18 @@ final class GameScene: SKScene {
 
     private func spawnPriority() {
         let service = Int.random(in: 0..<3)
-        let kind: VehicleKind = service == 0 ? .van : (service == 1 ? .car : .truck)
+        // Mossos: patrulla SUV (Seguretat Ciutadana), SUV de Trànsit, furgón blanco, furgón azul y moto.
+        let variant = service == 1 ? Int.random(in: 0..<5) : 0
+        let policeKinds: [VehicleKind] = [.car, .car, .van, .van, .bike]
+        let kind: VehicleKind = service == 0 ? .van : (service == 1 ? policeKinds[variant] : .truck)
         // Ambulancia amarillo-verdosa con franjas verdes, coche patrulla blanco y azul, camión de bomberos rojo.
-        let bodies = [RGB(0.84, 0.94, 0.20), RGB(0.96, 0.97, 0.98), RGB(0.78, 0.08, 0.09)]
+        var bodies = [RGB(0.84, 0.94, 0.20), RGB(0.96, 0.97, 0.98), RGB(0.78, 0.08, 0.09)]
         let accents = [RGB(0.05, 0.52, 0.34), RGB(0.08, 0.14, 0.45), RGB(0.97, 0.80, 0.15)]
+        if service == 1 && variant == 3 { bodies[1] = RGB(0.07, 0.13, 0.30) }
+        if service == 1 && variant == 4 { bodies[1] = RGB(0.97, 0.80, 0.10) }
         let lane = min(3, max(0, targetLane))
         let sz = vehicleSize(kind)
-        let tex = texture("v-\(kind.rawValue)-svc\(service)") {
+        let tex = texture("v-\(kind.rawValue)-svc\(service)-\(variant)") {
             TextureFactory.vehicleImage(size: sz, body: bodies[service], accent: accents[service], kind: kind)
         }
         let node = SKSpriteNode(texture: tex, size: sz)
@@ -1199,6 +1206,7 @@ final class GameScene: SKScene {
         v.emergency = true
         v.priority = true
         v.service = service
+        v.variant = variant
         v.passed = true
         vehicles.append(v)
         priorityVehicle = v
@@ -2543,6 +2551,7 @@ struct Snapshot3D {
         let flash: Bool
         let taxi: Bool
         let service: Int
+        let variant: Int
         /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
         let signal: Int
     }
@@ -2630,14 +2639,14 @@ extension GameScene {
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
-                           flash: v.warn > 0, taxi: v.taxi, service: v.service, signal: v.warn > 0 ? v.swerveDir : 0)
+                           flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         if chaserOn {
             s.cars.append(Snapshot3D.Car(id: ObjectIdentifier(chaser), x: chaser.position.x, y: chaser.position.y,
                                          w: chaser.size.width, l: chaser.size.height, kind: .car,
                                          body: RGB(0.96, 0.97, 0.98), accent: RGB(0.08, 0.14, 0.45),
                                          alpha: 1, rot: chaser.zRotation, emergency: true, flash: false,
-                                         taxi: false, service: 1, signal: 0))
+                                         taxi: false, service: 1, variant: chaserVariant, signal: 0))
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,

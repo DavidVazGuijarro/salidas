@@ -95,6 +95,8 @@ final class Vehicle {
     var priority = false
     /// Servicio del prioritario: 0 ambulancia, 1 policía, 2 bomberos (-1 si no lo es).
     var service = -1
+    /// Variante de la patrulla (0 SUV, 1 SUV de Trànsit, 2 furgón blanco, 3 furgón azul, 4 moto).
+    var variant = 0
     /// Taxi (amarillo, con cartel en el techo): protesta más con la bocina.
     var taxi = false
     /// Ladrón que huye de la policía: va más lento que el tráfico y cambia de carril sin avisar.
