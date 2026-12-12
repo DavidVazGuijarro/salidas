@@ -150,6 +150,16 @@ final class GameScene: SKScene {
     /// Coche de policía que persigue al jugador todo el rato (solo visual, no choca ni cuenta como tráfico).
     private let chaser = SKSpriteNode(color: .clear, size: CGSize(width: 10, height: 10))
     private var chaserOn = false
+    private var chaserGap: CGFloat = 2.3
+    private var chaserNear = 0.0
+    private var deathReason = "Fin del viaje"
+    // Policía: aviso por no cambiar de carril y órdenes de arrimarse al arcén
+    private var sameLaneTime = 0.0
+    private var lastTargetLane = 1
+    private var nudgeWarned = false
+    private var orderIn = 40.0
+    private var orderTimer = 0.0
+    private var orderLane = 4
     private var slowmo = 0.0
     private var lastSlowmo = -10.0
     var ghostTrack: [Float] = []
@@ -599,6 +609,12 @@ final class GameScene: SKScene {
         priorityLane = -1
         priorityIn = Double.random(in: 10...16)
         chaserOn = false
+        chaserNear = 0
+        deathReason = "Fin del viaje"
+        sameLaneTime = 0
+        nudgeWarned = false
+        orderIn = Double.random(in: 30...45)
+        orderTimer = 0
         for c in coins {
             c.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
@@ -1275,17 +1291,128 @@ final class GameScene: SKScene {
     }
 
     private func updateChaser(_ dt: Double) {
-        guard running, !dying else { chaserOn = false; return }
+        guard running else { chaserOn = false; return }
         chaser.size = vehicleSize(.car)
-        let backY = player.position.y - laneW * 1.45 + CGFloat(sin(elapsed * 1.1)) * laneW * 0.1
+        chaserNear = max(0, chaserNear - dt)
+        // Normalmente va a cierta distancia; tras un aviso se acerca y al perder te embiste.
+        let wantGap: CGFloat = dying ? 0.8 : (chaserNear > 0 ? 1.3 : 2.3)
+        chaserGap += (wantGap - chaserGap) * min(1, CGFloat(dt) * (dying ? 5 : 2.5))
+        let backY = player.position.y - laneW * chaserGap + CGFloat(sin(elapsed * 1.1)) * laneW * 0.08
         if !chaserOn {
             chaserOn = true
             chaser.position = CGPoint(x: player.position.x, y: backY)
         }
-        let dx = player.position.x - chaser.position.x
-        chaser.position.x += dx * min(1, CGFloat(dt) * 3.2)
+        // Se aparta del carril por el que viene un vehículo prioritario.
+        var targetX = player.position.x
+        var follow: CGFloat = 3.2
+        if priorityVehicle != nil && priorityLane >= 0 {
+            follow = 5
+            let px = laneX(priorityLane)
+            if abs(player.position.x - px) < laneW * 0.6 {
+                targetX = laneX(priorityLane <= 1 ? priorityLane + 1 : priorityLane - 1)
+            }
+        }
+        let dx = targetX - chaser.position.x
+        chaser.position.x += dx * min(1, CGFloat(dt) * follow)
         chaser.position.y = backY
         chaser.zRotation = max(-0.25, min(0.25, -dx / laneW * 0.35))
+        if !dying { updatePolice(dt) }
+    }
+
+    /// Reglas de la policía: te avisa si no cambias de carril, te ordena arrimarte al arcén y te multa.
+    private func updatePolice(_ dt: Double) {
+        if targetLane == lastTargetLane {
+            sameLaneTime += dt
+        } else {
+            sameLaneTime = 0
+            lastTargetLane = targetLane
+            nudgeWarned = false
+        }
+        let calm = stage >= 1 && exitNode == nil && priorityVehicle == nil && launch > 0.9 && !airborne
+        if calm && sameLaneTime > 12 && !nudgeWarned {
+            nudgeWarned = true
+            chaserNear = 5
+            emit(.banner("Policía: cambia de carril", .bad))
+            engine?.play(.hornDouble)
+        }
+        if calm && sameLaneTime > 16 {
+            // Un toque por detrás te empuja al carril de al lado.
+            let maxLane = (exitOpen || extraR > 0) ? 4 : 3
+            let minLane = extraL > 0 ? -1 : 0
+            var options: [Int] = []
+            for d in [-1, 1] {
+                let n = targetLane + d
+                if n >= minLane && n <= maxLane && !laneClosedForPlayer(n) { options.append(n) }
+            }
+            if let n = options.randomElement() {
+                targetLane = n
+                lastTargetLane = n
+                shake(0.5)
+                haptic(heavy: true)
+                engine?.play(.thud)
+                floatText("¡Toque de la policía!", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                          color: SKColor(red: 0.5, green: 0.7, blue: 1, alpha: 1), fontSize: 20)
+            }
+            sameLaneTime = 0
+            nudgeWarned = false
+        }
+
+        // Orden de arrimarse al arcén recién abierto
+        orderIn -= dt
+        if orderTimer > 0 {
+            orderTimer -= dt
+            if currentLane == orderLane && targetLane == orderLane {
+                orderTimer = 0
+                orderIn = Double.random(in: 45...70)
+                coinsEarned += 30
+                emit(.banner("Policía: gracias, circule  +30 monedas", .good))
+                engine?.play(.coin)
+            } else if orderTimer <= 0 {
+                orderIn = Double.random(in: 45...70)
+                chaserNear = 4
+                fine(20, "desobedecer a la policía")
+            }
+        } else if orderIn <= 0 {
+            if calm && closedLane == nil && !inTunnel && extraL <= 0 && extraR <= 0
+                && stageTime > 5 && stageTime < stageDuration - 16 {
+                openExtraLane(11, left: Bool.random())
+                if extraL > 0 || extraR > 0 {
+                    orderLane = extraL > 0 ? -1 : 4
+                    orderTimer = 8
+                    chaserNear = 3
+                    emit(.banner("Policía: arrímate al arcén \(orderLane == 4 ? "derecho" : "izquierdo")", .bad))
+                    engine?.play(.hornDouble)
+                } else {
+                    orderIn = 8
+                }
+            } else {
+                orderIn = 6
+            }
+        }
+    }
+
+    /// Multa de la policía: resta monedas ganadas.
+    private func fine(_ coins: Int, _ reason: String) {
+        let loss = min(coinsEarned, coins)
+        coinsEarned -= loss
+        emit(.banner("Multa por \(reason)  -\(loss) monedas", .bad))
+        engine?.play(.hornDouble)
+    }
+
+    /// Choque mortal (vehículo de emergencia): se pierden todas las vidas, con o sin escudo.
+    private func fatalCrash(_ reason: String) {
+        guard !dying else { return }
+        lives = 0
+        combo = 0
+        comboTimer = 0
+        emit(.lives(0))
+        emit(.combo(0, 0))
+        haptic(heavy: true)
+        engine?.play(.crash)
+        shake()
+        flash(color: Theme.danger.sk, alpha: 0.5)
+        deathReason = reason
+        startDying()
     }
 
     /// Los coches que aún van por el carril cortado, por delante del jugador, se incorporan al contiguo en cuanto hay hueco.
@@ -1488,6 +1615,7 @@ final class GameScene: SKScene {
             emit(.banner("Te pasaste la salida", .bad))
             stageTime = 0
             stageDuration = 14
+            fine(15, "saltarte la salida")
             hurt()
         }
     }
@@ -1512,12 +1640,16 @@ final class GameScene: SKScene {
                 // En un salto normal se pasa por encima de los coches, no de furgonetas,
                 // camiones ni ambulancias.
                 let clearsCar = airborne && !airBig && v.kind == .car && jumpFactor > 0.42
-                if !v.hit && !v.jumped && !flyingHigh && (invulnerable <= 0 || turboTime > 0) {
+                if !v.hit && !v.jumped && !flyingHigh && (invulnerable <= 0 || turboTime > 0 || v.priority) {
                     let vRect = CGRect(x: vp.x - vs.width * 0.44, y: vp.y - vs.height * 0.46,
                                        width: vs.width * 0.88, height: vs.height * 0.92)
                     if pRect.intersects(vRect) {
                         if clearsCar {
                             v.jumped = true
+                        } else if v.priority {
+                            v.hit = true
+                            fatalCrash("¡Arrollado por una urgencia!")
+                            if dying { return }
                         } else if turboTime > 0 {
                             v.hit = true
                             smash(v)
@@ -1556,6 +1688,11 @@ final class GameScene: SKScene {
     /// Adelantar siempre da puntos; esquivar da más cuanto más cerca, pero incluso
     /// pasar a dos carriles de distancia suma ("Esquive") y mantiene el combo.
     private func handlePass(_ v: Vehicle) {
+        if v.thief && !v.hit {
+            score += 100
+            floatText("¡Ladrón esquivado! +100", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                      color: SKColor(red: 0.5, green: 0.7, blue: 1, alpha: 1), fontSize: 20)
+        }
         if v.kind == .boss {
             guard !v.hit else { return }
             bossesBeaten += 1
@@ -1666,6 +1803,7 @@ final class GameScene: SKScene {
         flash(color: Theme.danger.sk, alpha: 0.38)
 
         if lives <= 0 {
+            deathReason = "¡Te han cogido!"
             startDying()
         } else {
             player.removeAction(forKey: "blink")
@@ -1688,7 +1826,8 @@ final class GameScene: SKScene {
         player.removeAction(forKey: "blink")
         player.alpha = 1
         player.run(SKAction.rotate(byAngle: 2.6, duration: 1.0))
-        emit(.banner("Fin del viaje", .bad))
+        emit(.banner(deathReason, .bad))
+        deathReason = "Fin del viaje"
     }
 
     private func finish() {
@@ -1983,6 +2122,7 @@ final class GameScene: SKScene {
             if invulnerable > 0 { return }
             if h.lane == 0 { targetLane = 1 } else if h.lane == 3 { targetLane = 2 }
             floatText("¡Obras!", at: at, color: SKColor(red: 1, green: 0.6, blue: 0.2, alpha: 1), fontSize: 20)
+            fine(10, "invadir un carril cortado")
             hurt()
         case .ramp:
             startJump(big: true)
