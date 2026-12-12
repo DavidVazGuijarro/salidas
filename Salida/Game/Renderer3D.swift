@@ -903,6 +903,17 @@ final class Renderer3D: ObservableObject {
             func P(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
             let sh = carShapes[carStyle]
             let ck = "car\(carStyle)-\(Int(l * 20))-\(Int(w * 20))"
+            if let paintGeo = CarMeshes.geometry(style: carStyle, glass: false),
+               let glassGeo = CarMeshes.geometry(style: carStyle, glass: true) {
+                // Carrocería suavizada: pintura y cristales con pilares A, B y C
+                paintGeo.materials = [bodyMat]
+                glassGeo.materials = [glass]
+                for g in [paintGeo, glassGeo] {
+                    let meshNode = SCNNode(geometry: g)
+                    meshNode.scale = v3(w, 1, l)
+                    root.addChildNode(meshNode)
+                }
+            } else {
             root.addChildNode(profileNode(ck + "b", P(sh.body), width: w, chamfer: 0.06, bodyMat))
             root.addChildNode(profileNode(ck + "c", P(sh.cabin), width: w * 0.88, chamfer: 0.04, bodyDark))
             // Ventanillas laterales (más anchas que la cabina para asomar por los lados)
@@ -914,6 +925,7 @@ final class Renderer3D: ObservableObject {
             let r = sh.rear
             slab(w * 0.80, 0.05, hypot((r.2 - r.0) * l, r.3 - r.1) + 0.02, tilt: atan2(r.3 - r.1, (r.2 - r.0) * l),
                  y: (r.1 + r.3) / 2, z: -(r.0 + r.2) / 2 * l, glass)
+            }
             // Franja lateral de color
             box(w * 1.006, 0.06, l * 0.74, 0, accentMat, y: 0.60)
             // Barras de techo y antena de aleta de tiburón
@@ -1167,7 +1179,7 @@ final class Renderer3D: ObservableObject {
             let rm2 = SCNMaterial()
             rm2.lightingModel = .lambert
             rm2.diffuse.contents = cached("carrear\(dstyle)-\(plateSeed)") { TextureFactory.carRearImage(style: dstyle, seed: plateSeed) }
-            let fw = kind == .car ? w * 0.98 : w * 0.96
+            let fw = kind == .car ? w * 0.82 : w * 0.96
             let fy: CGFloat = kind == .car ? 0.63 : 0.65
             let frontPlane = SCNNode(geometry: SCNPlane(width: fw, height: 0.62))
             frontPlane.geometry?.materials = [fm]
@@ -1178,7 +1190,7 @@ final class Renderer3D: ObservableObject {
             rearPlane.geometry?.materials = [rm2]
             rearPlane.position = v3(0, fy, l / 2 + 0.022)
             root.addChildNode(rearPlane)
-            let sw = kind == .car ? l * 0.84 : l * 0.9
+            let sw = kind == .car ? l * 0.70 : l * 0.9
             let sh2: CGFloat = kind == .car ? 0.64 : 1.7
             let sy: CGFloat = kind == .car ? 0.66 : 1.18
             let sm = SCNMaterial()
