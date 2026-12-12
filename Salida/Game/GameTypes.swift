@@ -101,6 +101,8 @@ final class Vehicle {
     var style = 0
     /// Bomberos aparcados junto al incendio: han dejado la carretera y echan agua.
     var parked = false
+    /// Velocidad del cambio de carril (carriles por segundo); más lenta al incorporarse por obras.
+    var swerveSpeed = 2.2
     var parkT = 0.0
     /// Taxi (amarillo, con cartel en el techo): protesta más con la bocina.
     var taxi = false

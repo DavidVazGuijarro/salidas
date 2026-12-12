@@ -280,3 +280,122 @@ extension TextureFactory {
         }
     }
 }
+
+// MARK: - Señales de obras y de carril
+
+extension TextureFactory {
+
+    private static func sFit(_ ctx: CGContext, _ text: String, center: CGPoint, maxWidth: CGFloat, maxSize: CGFloat, color: CGColor) {
+        func line(_ size: CGFloat) -> CTLine {
+            let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+            let attrs: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color]
+            let str = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+            return CTLineCreateWithAttributedString(str)
+        }
+        var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+        let w100 = CGFloat(CTLineGetTypographicBounds(line(100), &asc, &desc, &lead))
+        let size = min(maxSize, 100 * maxWidth / max(1, w100))
+        let l = line(size)
+        let w = CGFloat(CTLineGetTypographicBounds(l, &asc, &desc, &lead))
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: center.x - w / 2, y: center.y - (asc - desc) / 2)
+        CTLineDraw(l, ctx)
+    }
+
+    private static func arrowUp(_ ctx: CGContext, cx: CGFloat, y0: CGFloat, y1: CGFloat, width: CGFloat, color: CGColor) {
+        ctx.setFillColor(color)
+        let head = width * 1.6
+        ctx.fill(CGRect(x: cx - width / 2, y: y0, width: width, height: y1 - y0 - head))
+        ctx.move(to: CGPoint(x: cx - width * 1.3, y: y1 - head))
+        ctx.addLine(to: CGPoint(x: cx + width * 1.3, y: y1 - head))
+        ctx.addLine(to: CGPoint(x: cx, y: y1))
+        ctx.closePath()
+        ctx.fillPath()
+    }
+
+    /// Señales de obras: 13 peligro obras (triángulo), 14/15 carril cerrado a izquierda/derecha,
+    /// 16/17 carril abierto a izquierda/derecha, 18 fin de obras.
+    static func roadSignImage(kind: Int) -> CGImage? {
+        let blue = CGColor(red: 0.0, green: 0.30, blue: 0.62, alpha: 1)
+        let white = CGColor(gray: 0.97, alpha: 1)
+        let red = CGColor(red: 0.85, green: 0.10, blue: 0.10, alpha: 1)
+        if kind == 13 {
+            return render(size: CGSize(width: 160, height: 140), scale: 2) { ctx in
+                func tri(_ inset: CGFloat) {
+                    ctx.move(to: CGPoint(x: 80, y: 136 - inset))
+                    ctx.addLine(to: CGPoint(x: 6 + inset * 1.7, y: 6 + inset * 0.6))
+                    ctx.addLine(to: CGPoint(x: 154 - inset * 1.7, y: 6 + inset * 0.6))
+                    ctx.closePath()
+                }
+                ctx.setLineJoin(.round)
+                tri(0); ctx.setFillColor(red); ctx.fillPath()
+                tri(14); ctx.setFillColor(white); ctx.fillPath()
+                // Obrero con pala sobre un montón de tierra
+                let black = CGColor(gray: 0.08, alpha: 1)
+                ctx.setFillColor(black)
+                ctx.move(to: CGPoint(x: 42, y: 26))
+                ctx.addLine(to: CGPoint(x: 78, y: 54))
+                ctx.addLine(to: CGPoint(x: 118, y: 26))
+                ctx.closePath()
+                ctx.fillPath()
+                ctx.fillEllipse(in: CGRect(x: 86, y: 78, width: 14, height: 14))
+                ctx.setStrokeColor(black)
+                ctx.setLineWidth(7)
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: 90, y: 76)); ctx.addLine(to: CGPoint(x: 86, y: 52)); ctx.strokePath()
+                ctx.move(to: CGPoint(x: 88, y: 70)); ctx.addLine(to: CGPoint(x: 66, y: 56)); ctx.strokePath()
+                ctx.setLineWidth(4)
+                ctx.move(to: CGPoint(x: 66, y: 56)); ctx.addLine(to: CGPoint(x: 52, y: 38)); ctx.strokePath()
+                ctx.move(to: CGPoint(x: 92, y: 70)); ctx.addLine(to: CGPoint(x: 110, y: 62)); ctx.strokePath()
+            }
+        }
+        return render(size: CGSize(width: 128, height: 180), scale: 2) { ctx in
+            ctx.setFillColor(white)
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 128, height: 180), cornerWidth: 12, cornerHeight: 12, transform: nil))
+            ctx.fillPath()
+            ctx.setFillColor(blue)
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 5, y: 5, width: 118, height: 170), cornerWidth: 9, cornerHeight: 9, transform: nil))
+            ctx.fillPath()
+            if kind == 18 {
+                sFit(ctx, "FIN", center: CGPoint(x: 64, y: 118), maxWidth: 92, maxSize: 44, color: white)
+                sFit(ctx, "DE", center: CGPoint(x: 64, y: 84), maxWidth: 60, maxSize: 34, color: white)
+                sFit(ctx, "OBRAS", center: CGPoint(x: 64, y: 48), maxWidth: 100, maxSize: 34, color: white)
+                return
+            }
+            // Tres carriles: el cerrado (izquierda o derecha) con una aspa roja si está cerrado.
+            let closedLeft = kind == 14 || kind == 16
+            let isClosed = kind == 14 || kind == 15
+            let xs: [CGFloat] = [28, 64, 100]
+            let closedIdx = closedLeft ? 0 : 2
+            // Líneas del borde de la calzada
+            ctx.setFillColor(white)
+            ctx.fill(CGRect(x: 8, y: 30, width: 4, height: 120))
+            ctx.fill(CGRect(x: 116, y: 30, width: 4, height: 120))
+            for (i, cx) in xs.enumerated() {
+                if i == closedIdx && isClosed {
+                    ctx.setStrokeColor(red)
+                    ctx.setLineWidth(10)
+                    ctx.setLineCap(.round)
+                    ctx.move(to: CGPoint(x: cx - 14, y: 96)); ctx.addLine(to: CGPoint(x: cx + 14, y: 136)); ctx.strokePath()
+                    ctx.move(to: CGPoint(x: cx + 14, y: 96)); ctx.addLine(to: CGPoint(x: cx - 14, y: 136)); ctx.strokePath()
+                    // El tráfico del carril cerrado se desvía al contiguo
+                    arrowUp(ctx, cx: cx, y0: 40, y1: 82, width: 7, color: white)
+                } else {
+                    arrowUp(ctx, cx: cx, y0: 40, y1: 150, width: 8, color: white)
+                }
+            }
+            // Separadores discontinuos entre carriles
+            ctx.setFillColor(white)
+            for sx in [46, 82] as [CGFloat] {
+                var y: CGFloat = 34
+                while y < 146 {
+                    ctx.fill(CGRect(x: sx - 1.5, y: y, width: 3, height: 10))
+                    y += 18
+                }
+            }
+            if !isClosed {
+                sFit(ctx, "ABIERTO", center: CGPoint(x: 64, y: 16), maxWidth: 96, maxSize: 14, color: white)
+            }
+        }
+    }
+}

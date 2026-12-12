@@ -1416,6 +1416,22 @@ final class Renderer3D: ObservableObject {
                 seg.position = v3(-(w - 0.4) / 2 + segW * (CGFloat(i) + 0.5), 1.55, 0)
                 root.addChildNode(seg)
             }
+        case 13, 14, 15, 16, 17, 18:
+            // Señal de obras en el margen: poste y panel (triángulo de obras o panel azul de carril)
+            let tri = kind == 13
+            let bw: CGFloat = tri ? 1.7 : 1.5
+            let bh: CGFloat = tri ? 1.5 : 2.1
+            let post = SCNNode(geometry: SCNCylinder(radius: 0.06, height: 3.6))
+            post.geometry?.materials = [mat(SKColor(white: 0.45, alpha: 1), shiny: 0.5)]
+            post.position = v3(0, 1.8, 0)
+            root.addChildNode(post)
+            let board = SCNPlane(width: bw, height: bh)
+            let bm = flatMaterial(image: cached("roadsign\(kind)") { TextureFactory.roadSignImage(kind: kind) })
+            bm.writesToDepthBuffer = true
+            board.materials = [bm]
+            let boardNode = SCNNode(geometry: board)
+            boardNode.position = v3(0, 3.6 - bh / 2 - 0.1, 0.08)
+            root.addChildNode(boardNode)
         case 12:
             // Línea amarilla provisional de obras
             let line = SCNPlane(width: w, height: l)

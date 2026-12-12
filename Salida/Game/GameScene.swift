@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp, cones, oil, toll, gantry, puddle, arrowL, arrowR, panelL, panelR, workLine
+    case pothole, crack, ramp, cones, oil, toll, gantry, puddle, arrowL, arrowR, panelL, panelR, workLine, signWorks, signCloseL, signCloseR, signOpenL, signOpenR, signEnd
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -148,6 +148,8 @@ final class GameScene: SKScene {
     private var closeTotal = 0
     /// Filas iniciales de flechas (3 a 5) antes de que empiecen los conos.
     private var closeArrows = 0
+    /// Filas previas con las señales laterales de obras antes de las flechas.
+    private let closePre = 2
     private var landmarkFire: CGFloat = 1
     private var fireDoused = false
     private var lastRowTruck = false
@@ -856,6 +858,12 @@ final class GameScene: SKScene {
         if closeRows > 0 {
             closeRows -= 1
             if closeRows == 0 {
+                if let edge = closedLane {
+                    // Señales de fin de obras y de carril abierto, en el margen de la calzada.
+                    let outerSide: CGFloat = edge == 0 ? -1 : 1
+                    placeHazard(kind: .signEnd, lane: edge, gap: gap, offset: -gap / 2, dx: outerSide * laneW * 2.3)
+                    placeHazard(kind: edge == 0 ? .signOpenL : .signOpenR, lane: edge, gap: gap, offset: gap * 1.1, dx: outerSide * laneW * 2.3)
+                }
                 closedLane = nil
                 emit(.banner("Carril reabierto", .good))
             }
@@ -922,24 +930,35 @@ final class GameScene: SKScene {
             // con un panel de chevrones al inicio, como en las obras de las autopistas españolas.
             let outer: CGFloat = closed == 0 ? -1 : 1
             let done = closeTotal - 1 - closeRows
+            if done < closePre {
+                // Señalización previa en el margen: peligro obras y panel azul de carril cerrado.
+                if done == 0 {
+                    placeHazard(kind: .signWorks, lane: closed, gap: gap, offset: -gap / 2, dx: outer * laneW * 2.3)
+                } else {
+                    placeHazard(kind: closed == 0 ? .signCloseL : .signCloseR, lane: closed, gap: gap, offset: -gap / 2, dx: outer * laneW * 2.3)
+                }
+            }
+            if done >= closePre {
             // Línea continua amarilla provisional entre el carril cortado y el contiguo.
             placeHazard(kind: .workLine, lane: closed, gap: gap, offset: -gap / 2, dx: -outer * laneW / 2)
-            if done < closeArrows {
+            let idx = done - closePre
+            if idx < closeArrows {
                 // Zona de aviso: de 3 a 5 filas de flechas por las que se puede pasar, con el panel en la primera.
-                if done == 0 {
+                if idx == 0 {
                     placeHazard(kind: closed == 0 ? .panelR : .panelL, lane: closed, gap: gap, offset: laneW * 0.9)
                 }
                 placeHazard(kind: closed == 0 ? .arrowR : .arrowL, lane: closed, gap: gap, offset: -laneW * 0.4)
             } else {
                 // Tres conos sueltos por fila, en línea diagonal y siempre dentro del carril cortado.
-                let taperRows = max(1, closeTotal - closeArrows)
-                let t = done - closeArrows
+                let taperRows = max(1, closeTotal - closePre - closeArrows)
+                let t = idx - closeArrows
                 let steps = max(1, taperRows - 1)
                 for j in 0..<3 {
                     let p = min(1, max(0, (CGFloat(t) + CGFloat(j) / 3) / CGFloat(steps)))
                     placeHazard(kind: .cones, lane: closed, gap: gap,
                                 offset: (CGFloat(j) - 1) * gap / 3, dx: outer * laneW * (0.3 - 0.6 * p))
                 }
+            }
             }
         }
         // Y sobre el arcén cuando el carril adicional está a punto de cerrarse.
@@ -1202,8 +1221,8 @@ final class GameScene: SKScene {
         closedLane = edge
         // La primera fila solo lleva el panel y las flechas; los conos empiezan en la siguiente.
         closeArrows = 3 + (rows + stage) % 3
-        closeRows = rows + closeArrows
-        closeTotal = rows + closeArrows
+        closeRows = rows + closePre + closeArrows
+        closeTotal = rows + closePre + closeArrows
         rowsSinceSpecial = 0
         // Los coches que ya iban por ese carril se incorporan al contiguo.
         let into = edge == 0 ? 1 : 2
@@ -1213,6 +1232,7 @@ final class GameScene: SKScene {
                 o.swerving = true
                 o.swerveTo = into
                 o.didSwerve = true
+                o.swerveSpeed = 0.7
             }
         }
         // Monedas, potenciadores y obstáculos que había por delante en ese carril desaparecen.
@@ -1334,15 +1354,17 @@ final class GameScene: SKScene {
             if v.swerving {
                 let tx = laneX(v.swerveTo)
                 let dx = tx - vp.x
-                let stepX = laneW * CGFloat(dt) * 2.2
+                let stepX = laneW * CGFloat(dt) * CGFloat(v.swerveSpeed)
                 if abs(dx) <= stepX {
                     v.node.position.x = tx
                     v.laneIndex = v.swerveTo
                     v.swerving = false
+                    v.swerveSpeed = 2.2
                     v.node.zRotation = 0
                 } else {
                     v.node.position.x += dx > 0 ? stepX : -stepX
-                    v.node.zRotation = dx > 0 ? -0.25 : 0.25
+                    let tilt: CGFloat = 0.25 * min(1, CGFloat(v.swerveSpeed) / 2.2)
+                    v.node.zRotation = dx > 0 ? -tilt : tilt
                 }
             }
         }
@@ -1499,6 +1521,7 @@ final class GameScene: SKScene {
                 o.swerving = true
                 o.swerveTo = into
                 o.didSwerve = true
+                o.swerveSpeed = 0.7
             }
         }
     }
@@ -1722,8 +1745,12 @@ final class GameScene: SKScene {
                             v.jumped = true
                         } else if v.priority {
                             v.hit = true
-                            fatalCrash("¡Arrollado por una urgencia!")
+                            deathReason = "¡Arrollado por una urgencia!"
+                            floatText("¡Arrollado!", at: CGPoint(x: p.x, y: p.y + ps.height),
+                                      color: SKColor(red: 1, green: 0.4, blue: 0.3, alpha: 1), fontSize: 22)
+                            hurt()
                             if dying { return }
+                            deathReason = "Fin del viaje"
                         } else if turboTime > 0 {
                             v.hit = true
                             smash(v)
@@ -2097,6 +2124,9 @@ final class GameScene: SKScene {
         case .workLine:
             sz = CGSize(width: laneW * 0.10, height: gap)
             tex = texture("workline") { TextureFactory.workLineImage() }
+        case .signWorks, .signCloseL, .signCloseR, .signOpenL, .signOpenR, .signEnd:
+            sz = CGSize(width: laneW * 0.4, height: laneW * 0.4)
+            tex = texture("workline") { TextureFactory.workLineImage() }
         case .gantry:
             sz = CGSize(width: laneW * 4, height: laneW * 0.62)
             tex = texture("gantry") { TextureFactory.gantryImage() }
@@ -2136,7 +2166,9 @@ final class GameScene: SKScene {
 
     private func hit(_ h: Hazard) {
         // Las flechas del suelo solo señalizan.
-        if h.kind == .arrowL || h.kind == .arrowR || h.kind == .panelL || h.kind == .panelR || h.kind == .workLine { return }
+        if h.kind == .arrowL || h.kind == .arrowR || h.kind == .panelL || h.kind == .panelR || h.kind == .workLine
+            || h.kind == .signWorks || h.kind == .signCloseL || h.kind == .signCloseR
+            || h.kind == .signOpenL || h.kind == .signOpenR || h.kind == .signEnd { return }
         let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
         // Las vallas y conos de obras no se saltan: son un carril cerrado de verdad.
         if airborne && h.kind != .cones {
@@ -2167,7 +2199,8 @@ final class GameScene: SKScene {
             engine?.play(.coin)
             haptic(heavy: false)
             floatText("Peaje +8 monedas", at: at, color: SKColor(red: 1, green: 0.85, blue: 0.2, alpha: 1), fontSize: 20)
-        case .gantry, .arrowL, .arrowR, .panelL, .panelR, .workLine:
+        case .gantry, .arrowL, .arrowR, .panelL, .panelR, .workLine,
+             .signWorks, .signCloseL, .signCloseR, .signOpenL, .signOpenR, .signEnd:
             break
         case .puddle:
             if car.ability == .heavy {
@@ -2499,7 +2532,7 @@ final class GameScene: SKScene {
         // Solo bloquean los conos: las flechas y el panel se pueden pisar.
         for h in hazards where h.lane == lane && h.kind == .cones {
             let dy = h.node.position.y - player.position.y
-            if dy > -laneW * 0.8 && dy < laneW * 6 { return true }
+            if dy > -laneW * 0.8 && dy < laneW * 1.8 { return true }
         }
         return false
     }
@@ -2738,6 +2771,12 @@ extension GameScene {
             case .panelR: kind = 10
             case .panelL: kind = 11
             case .workLine: kind = 12
+            case .signWorks: kind = 13
+            case .signCloseL: kind = 14
+            case .signCloseR: kind = 15
+            case .signOpenL: kind = 16
+            case .signOpenR: kind = 17
+            case .signEnd: kind = 18
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)
