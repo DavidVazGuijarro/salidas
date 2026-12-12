@@ -211,25 +211,28 @@ final class Renderer3D: ObservableObject {
     /// Mosaico de calzada: asfalto con grano fino, manchas, grietas, juntas, líneas desgastadas y bordillos.
     private func roadTileImage(style: StageStyle, seed: UInt64) -> CGImage? {
         let ppu: CGFloat = 32
-        let W: CGFloat = 17
+        let W: CGFloat = 24
         let H = tileLength
         return TextureFactory.render(size: CGSize(width: W * ppu, height: H * ppu), scale: 1) { ctx in
             var g = SplitMix64(seed: seed)
             func rnd() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
-            func px(_ worldX: CGFloat) -> CGFloat { (worldX + 8.5) * ppu }
+            func px(_ worldX: CGFloat) -> CGFloat { (worldX + 12) * ppu }
             let hp = H * ppu
             let space = CGColorSpaceCreateDeviceRGB()
             ctx.setShouldAntialias(true)
 
-            // Asfalto y arcén
+            // Franjas de hierba a los lados, asfalto y arcenes a ambos lados
+            ctx.setFillColor(style.grass.cg)
+            ctx.fill(CGRect(x: 0, y: 0, width: W * ppu, height: hp))
             ctx.setFillColor(style.asphalt.cg)
-            ctx.fill(CGRect(x: px(-7.5), y: 0, width: 12 * ppu, height: hp))
+            ctx.fill(CGRect(x: px(-10.5), y: 0, width: 18 * ppu, height: hp))
             ctx.setFillColor(style.asphalt.shade(1.45).cg)
             ctx.fill(CGRect(x: px(4.5), y: 0, width: 3 * ppu, height: hp))
+            ctx.fill(CGRect(x: px(-10.5), y: 0, width: 3 * ppu, height: hp))
 
             // Manchas grandes y suaves (asfalto más claro u oscuro por tramos)
             for _ in 0..<80 {
-                let cx = px(-7.4) + rnd() * 14.8 * ppu
+                let cx = px(-10.4) + rnd() * 17.8 * ppu
                 let cy = rnd() * hp
                 let rad = (0.8 + rnd() * 2.2) * ppu
                 let light = rnd() < 0.5
@@ -257,7 +260,7 @@ final class Renderer3D: ObservableObject {
             for _ in 0..<5 {
                 let w = (0.8 + rnd() * 1.6) * ppu
                 let h = (0.6 + rnd() * 1.4) * ppu
-                let x = px(-7) + rnd() * 13 * ppu
+                let x = px(-10) + rnd() * 16 * ppu
                 let y = rnd() * (hp - h)
                 ctx.setFillColor(CGColor(gray: rnd() < 0.5 ? 0 : 0.7, alpha: 0.06))
                 ctx.fill(CGRect(x: x, y: y, width: w, height: h))
@@ -267,7 +270,7 @@ final class Renderer3D: ObservableObject {
             ctx.setShouldAntialias(false)
             let fine = Int(W * H * ppu * ppu / 16)
             for _ in 0..<fine {
-                let x = px(-7.5) + rnd() * 15 * ppu
+                let x = px(-10.5) + rnd() * 18 * ppu
                 let y = rnd() * hp
                 let light = rnd() < 0.45
                 let a = 0.04 + rnd() * 0.09
@@ -276,7 +279,7 @@ final class Renderer3D: ObservableObject {
             }
             let grit = Int(W * H * ppu * ppu / 140)
             for _ in 0..<grit {
-                let x = px(-7.5) + rnd() * 15 * ppu
+                let x = px(-10.5) + rnd() * 18 * ppu
                 let y = rnd() * hp
                 ctx.setFillColor(CGColor(gray: 0.85, alpha: 0.12 + rnd() * 0.14))
                 ctx.fill(CGRect(x: x, y: y, width: 1 + CGFloat(Int(rnd() * 1.6)), height: 1))
@@ -289,7 +292,7 @@ final class Renderer3D: ObservableObject {
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             for _ in 0..<9 {
-                var x = px(-7) + rnd() * 13 * ppu
+                var x = px(-10) + rnd() * 16 * ppu
                 var y = rnd() * hp * 0.9
                 ctx.move(to: CGPoint(x: x, y: y))
                 for _ in 0..<(8 + Int(rnd() * 8)) {
@@ -302,27 +305,27 @@ final class Renderer3D: ObservableObject {
 
             // Junta de dilatación entre losas (en el borde del mosaico)
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.35))
-            ctx.fill(CGRect(x: px(-7.5), y: 0, width: 15 * ppu, height: 2))
-            ctx.fill(CGRect(x: px(-7.5), y: hp - 2, width: 15 * ppu, height: 2))
+            ctx.fill(CGRect(x: px(-10.5), y: 0, width: 18 * ppu, height: 2))
+            ctx.fill(CGRect(x: px(-10.5), y: hp - 2, width: 18 * ppu, height: 2))
             ctx.setFillColor(CGColor(gray: 1, alpha: 0.05))
-            ctx.fill(CGRect(x: px(-7.5), y: 2, width: 15 * ppu, height: 2))
+            ctx.fill(CGRect(x: px(-10.5), y: 2, width: 18 * ppu, height: 2))
 
             // Bordillos rojiblancos con sombra
             for k in 0..<Int(H / 3) {
                 let red = k % 2 == 0
                 ctx.setFillColor(red ? CGColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
                 let y = CGFloat(k) * 3 * ppu
-                ctx.fill(CGRect(x: 0, y: y, width: ppu, height: 3 * ppu))
+                ctx.fill(CGRect(x: px(-11.5), y: y, width: ppu, height: 3 * ppu))
                 ctx.fill(CGRect(x: px(7.5), y: y, width: ppu, height: 3 * ppu))
             }
             ctx.setFillColor(CGColor(gray: 0, alpha: 0.22))
-            ctx.fill(CGRect(x: ppu, y: 0, width: 0.18 * ppu, height: hp))
+            ctx.fill(CGRect(x: px(-10.5) - 0.18 * ppu, y: 0, width: 0.18 * ppu, height: hp))
             ctx.fill(CGRect(x: px(7.5) - 0.18 * ppu, y: 0, width: 0.18 * ppu, height: hp))
 
             // Líneas continuas (borde izquierdo, arcén y borde derecho) y discontinuas
             let lw = 0.16 * ppu
             ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
-            for wx in [-7.5, 4.5, 7.5] as [CGFloat] {
+            for wx in [-10.5, -7.5, 4.5, 7.5] as [CGFloat] {
                 ctx.fill(CGRect(x: px(wx) - lw / 2, y: 0, width: lw, height: hp))
             }
             ctx.setFillColor(CGColor(gray: 1, alpha: 0.82))
@@ -335,7 +338,7 @@ final class Renderer3D: ObservableObject {
             }
             // Desgaste de la pintura
             ctx.setShouldAntialias(false)
-            for wx in [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5] as [CGFloat] {
+            for wx in [-10.5, -7.5, -4.5, -1.5, 1.5, 4.5, 7.5] as [CGFloat] {
                 for _ in 0..<260 {
                     ctx.setFillColor(CGColor(gray: 0.12, alpha: 0.10 + rnd() * 0.25))
                     ctx.fill(CGRect(x: px(wx) - lw / 2 + rnd() * lw, y: rnd() * hp, width: 1, height: 1 + CGFloat(Int(rnd() * 3))))
@@ -404,7 +407,7 @@ final class Renderer3D: ObservableObject {
 
         tilesRoot.childNodes.forEach { $0.removeFromParentNode() }
         tiles.removeAll()
-        let roadPlane = SCNPlane(width: 17, height: tileLength)
+        let roadPlane = SCNPlane(width: 24, height: tileLength)
         roadPlane.materials = [roadMat]
         let grassPlane = SCNPlane(width: 60, height: tileLength)
         grassPlane.materials = [grassMat]
@@ -416,7 +419,7 @@ final class Renderer3D: ObservableObject {
             for side in [-1.0, 1.0] as [CGFloat] {
                 let grass = SCNNode(geometry: grassPlane)
                 grass.eulerAngles = v3(-.pi / 2, 0, 0)
-                grass.position = v3(side * (8.5 + 30), -0.03, 0)
+                grass.position = v3(side * (12 + 30), -0.03, 0)
                 tile.addChildNode(grass)
             }
             tilesRoot.addChildNode(tile)
@@ -430,7 +433,7 @@ final class Renderer3D: ObservableObject {
 
     /// Túnel: paredes, techo y lámparas que pasan. Aparece y desaparece con un fundido.
     private func buildTunnel() {
-        let roadW = laneUnits * 5
+        let roadW = laneUnits * 7
         let wall = mat(SKColor(white: 0.20, alpha: 1), shiny: 0.2)
         let roof = mat(SKColor(white: 0.12, alpha: 1), shiny: 0.1)
         let len: CGFloat = 136
@@ -576,7 +579,7 @@ final class Renderer3D: ObservableObject {
 
         for i in 0..<44 {
             let side: CGFloat = i % 2 == 0 ? -1 : 1
-            let x = side * (r() * 22 + 10.5)
+            let x = side * (r() * 22 + (side < 0 ? 13.5 : 10.5))
             let z0 = r() * treePeriod
             let sc = 0.8 + r() * 1.0
             let tree = SCNNode()
@@ -624,7 +627,7 @@ final class Renderer3D: ObservableObject {
                 post.geometry?.materials = [postMat]
                 post.position = v3(0, 0.42, -3.9)
                 seg.addChildNode(post)
-                seg.position = v3(side * 9.4, 0, 0)
+                seg.position = v3(side > 0 ? 9.6 : -12.2, 0, 0)
                 treesRoot.addChildNode(seg)
                 trees.append((seg, CGFloat(k) * 8))
             }
@@ -646,7 +649,7 @@ final class Renderer3D: ObservableObject {
                 head.geometry?.materials = [lampMat]
                 head.position = v3(-side * 2.3, 6.92, 0)
                 lamp.addChildNode(head)
-                lamp.position = v3(side * 10.6, 0, 0)
+                lamp.position = v3(side > 0 ? 10.6 : -13.4, 0, 0)
                 treesRoot.addChildNode(lamp)
                 trees.append((lamp, CGFloat(k) * 24 + (side > 0 ? 12 : 0)))
             }
@@ -667,7 +670,7 @@ final class Renderer3D: ObservableObject {
             face.geometry?.materials = [signBlue]
             face.position = v3(0, 3.6, 0.02)
             sign.addChildNode(face)
-            sign.position = v3(side * 11.4, 0, 0)
+            sign.position = v3(side > 0 ? 11.4 : -14.2, 0, 0)
             treesRoot.addChildNode(sign)
             trees.append((sign, CGFloat(k) * 32 + 9))
         }
@@ -1626,7 +1629,7 @@ final class Renderer3D: ObservableObject {
             landmarkNode = root
             landmarkKey = key
         }
-        landmarkNode?.position = v3(side * (laneUnits * 2.5 + 7.5), 0, wz(s.landmarkY))
+        landmarkNode?.position = v3(side > 0 ? 15 : -18, 0, wz(s.landmarkY))
     }
 
     private func syncExit(_ s: Snapshot3D, k: CGFloat, wz: (CGFloat) -> CGFloat) {
