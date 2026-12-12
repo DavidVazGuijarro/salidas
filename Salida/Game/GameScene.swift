@@ -886,17 +886,19 @@ final class GameScene: SKScene {
             // Desvío en diagonal: los conos van de la banda exterior al borde del carril contiguo,
             // con un panel de chevrones al inicio, como en las obras de las autopistas españolas.
             let outer: CGFloat = closed == 0 ? -1 : 1
-            let steps = max(1, closeTotal - 2)
             let done = closeTotal - 1 - closeRows
-            let t = min(1, max(0, CGFloat(done) / CGFloat(steps)))
-            placeHazard(kind: .cones, lane: closed, gap: gap, dx: outer * laneW * (0.32 - 0.64 * t))
             if done == 0 {
+                // Fila de aviso: panel de chevrones y flecha, sin conos todavía.
                 placeHazard(kind: closed == 0 ? .panelR : .panelL, lane: closed, gap: gap, offset: laneW * 0.9)
+            } else {
+                let steps = max(1, closeTotal - 3)
+                let t = min(1, max(0, CGFloat(done - 1) / CGFloat(steps)))
+                placeHazard(kind: .cones, lane: closed, gap: gap, dx: outer * laneW * (0.32 - 0.64 * t))
             }
-        }
-        // Flechas de desvío antes de un carril cerrado, como en las autopistas.
-        if let closed = closedLane, closeRows >= 4 {
-            placeHazard(kind: closed == 0 ? .arrowR : .arrowL, lane: closed, gap: gap, offset: -laneW * 1.7)
+            // Flechas de desvío antes de un carril cerrado, como en las autopistas.
+            if done <= 1 {
+                placeHazard(kind: closed == 0 ? .arrowR : .arrowL, lane: closed, gap: gap, offset: -laneW * 1.7)
+            }
         }
         // Y sobre el arcén cuando el carril adicional está a punto de cerrarse.
         if extraR > 0 && extraR <= 9 {
@@ -957,14 +959,14 @@ final class GameScene: SKScene {
             }
         } else if rowsSinceSpecial >= 5 {
             if sRoll >= 0.28 && sRoll < 0.34 && level >= 1 && closedLane == nil && exitNode == nil {
-                startClosure(edge: sLane < 0.5 ? 0 : 3, rows: 6)
+                startClosure(preferred: sLane < 0.5 ? 0 : 3, rows: 6)
             }
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
             if sRoll >= 0.10 && sRoll < 0.20 && !lanes.isEmpty {
                 placeHazard(kind: .toll, lane: lanes[min(lanes.count - 1, Int(sLane * Double(lanes.count)))], gap: gap)
                 rowsSinceSpecial = 0
             } else if sRoll >= 0.20 && sRoll < 0.28 && level >= 2 && closedLane == nil && exitNode == nil {
-                startClosure(edge: sLane < 0.5 ? 0 : 3, rows: 4)
+                startClosure(preferred: sLane < 0.5 ? 0 : 3, rows: 4)
             } else if sRoll >= 0.40 && sRoll < 0.46 && level >= 1 && extraR <= 0 && extraL <= 0 {
                 openExtraLane(12, left: sLane < 0.5)
                 rowsSinceSpecial = 0
@@ -1036,7 +1038,7 @@ final class GameScene: SKScene {
                 let dir = Bool.random() ? 1 : -1
                 for d in [dir, -dir] {
                     let to = t.laneIndex + d
-                    if to >= 0, to <= 3, laneIsClear(to, around: t.node.position.y, half: t.node.size.height / 2, except: t) {
+                    if trafficLaneOK(to), laneIsClear(to, around: t.node.position.y, half: t.node.size.height / 2, except: t) {
                         t.swerving = true
                         t.swerveTo = to
                         break
@@ -1085,8 +1087,12 @@ final class GameScene: SKScene {
     }
 
     /// Abre el arcén como carril adicional durante unos segundos para aliviar el tráfico.
-    private func openExtraLane(_ seconds: Double, left: Bool) {
+    private func openExtraLane(_ seconds: Double, left leftWanted: Bool) {
         guard exitNode == nil, stageTime < stageDuration - 10, !inTunnel else { return }
+        // Nunca se abre el arcén del lado donde hay un carril cortado.
+        var left = leftWanted
+        if left && closedLane == 0 { left = false }
+        if !left && closedLane == 3 { left = true }
         if left {
             if extraL <= 0 { emit(.banner("Arcén izquierdo abierto: carril adicional", .good)) }
             extraL = max(extraL, seconds)
@@ -1099,13 +1105,36 @@ final class GameScene: SKScene {
 
     /// Corta un carril lateral por obras y abre el arcén del lado contrario
     /// (si se corta la izquierda se abre el arcén derecho, y a la inversa).
-    private func startClosure(edge: Int, rows: Int) {
+    @discardableResult
+    private func startClosure(preferred: Int, rows: Int) -> Bool {
+        guard closedLane == nil, exitNode == nil, !inTunnel, priorityVehicle == nil,
+              stageTime > 3, stageTime < stageDuration - 16 else { return false }
+        // No se corta el lado donde ya hay un arcén abierto o donde está el jugador en él.
+        func allowed(_ e: Int) -> Bool {
+            e == 0 ? (extraL <= 0 && targetLane >= 0 && currentLane >= 0)
+                   : (extraR <= 0 && targetLane <= 3 && currentLane <= 3)
+        }
+        let other = preferred == 0 ? 3 : 0
+        let edge: Int
+        if allowed(preferred) { edge = preferred } else if allowed(other) { edge = other } else { return false }
         closedLane = edge
-        closeRows = rows
-        closeTotal = rows
+        // La primera fila solo lleva el panel y las flechas; los conos empiezan en la siguiente.
+        closeRows = rows + 1
+        closeTotal = rows + 1
         rowsSinceSpecial = 0
-        openExtraLane(Double(rows) * 1.8 + 5, left: edge == 3)
+        // Los coches que ya iban por ese carril se incorporan al contiguo.
+        let into = edge == 0 ? 1 : 2
+        for o in vehicles where o.laneIndex == edge && !o.hit && !o.swerving && !o.priority && !o.thief
+            && o.kind != .boss && o.node.position.y > player.position.y + laneW * 2 {
+            if laneIsClear(into, around: o.node.position.y, half: o.node.size.height / 2, except: o) {
+                o.swerving = true
+                o.swerveTo = into
+                o.didSwerve = true
+            }
+        }
+        openExtraLane(Double(rows) * 2.2 + 6, left: edge == 3)
         emit(.banner("Carril \(edge == 0 ? "izquierdo" : "derecho") cerrado por obras", .info))
+        return true
     }
 
     private func spawnPriority() {
@@ -1138,7 +1167,7 @@ final class GameScene: SKScene {
             let preferred = lane <= 1 ? -1 : 1
             for dir in [preferred, -preferred] {
                 let to = lane + dir
-                if to >= 0, to <= 3,
+                if trafficLaneOK(to),
                    laneIsClear(to, around: o.node.position.y, half: o.node.size.height / 2, except: o) {
                     o.swerving = true
                     o.swerveTo = to
@@ -1155,7 +1184,7 @@ final class GameScene: SKScene {
             // Un ladrón huye por delante: más lento que el tráfico y cambia de carril sin avisar.
             let ty = size.height + laneW * 2
             let taken = Set(vehicles.filter { abs($0.node.position.y - ty) < laneW * 3.5 }.map { $0.laneIndex })
-            let options = [0, 1, 2, 3].filter { $0 != lane && !taken.contains($0) }
+            let options = [0, 1, 2, 3].filter { $0 != lane && !taken.contains($0) && trafficLaneOK($0) }
             if let tl = options.randomElement() {
                 let tsz = vehicleSize(.car)
                 let ttex = texture("v-car-thief") {
@@ -1194,7 +1223,7 @@ final class GameScene: SKScene {
                 v.warn -= dt
                 if v.warn <= 0 {
                     let to = v.laneIndex + v.swerveDir
-                    if to >= 0, to <= 3, laneIsClear(to, around: vp.y, half: v.node.size.height / 2, except: v) {
+                    if trafficLaneOK(to), laneIsClear(to, around: vp.y, half: v.node.size.height / 2, except: v) {
                         v.swerving = true
                         v.swerveTo = to
                     }
@@ -1216,6 +1245,12 @@ final class GameScene: SKScene {
                 }
             }
         }
+    }
+
+    /// Carriles por los que puede cambiarse un coche del tráfico (nunca el cortado ni el de salida).
+    private func trafficLaneOK(_ to: Int) -> Bool {
+        guard to >= 0, to <= 3, to != (closedLane ?? -1) else { return false }
+        return !(exitNode != nil && exitSide < 0 && to == 0)
     }
 
     private func laneIsClear(_ lane: Int, around y: CGFloat, half: CGFloat, except me: Vehicle) -> Bool {
