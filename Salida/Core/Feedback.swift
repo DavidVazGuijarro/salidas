@@ -98,7 +98,7 @@ final class GamepadInput {
 // MARK: - Sonido
 
 enum SoundEffect: Hashable {
-    case nearMiss, crash, coin, exit, thud
+    case nearMiss, crash, coin, exit, thud, horn, hornDouble
 }
 
 /// Motor sintético (bucle de ondas graves cuyo tono sube con la velocidad)
@@ -112,6 +112,12 @@ final class EngineSound {
     private let musicLead = AVAudioPlayerNode()
     private var musicBuffers: (AVAudioPCMBuffer, AVAudioPCMBuffer)?
     private var effects: [SoundEffect: AVAudioPCMBuffer] = [:]
+    private let siren = AVAudioPlayerNode()
+    private let sirenSpeed = AVAudioUnitVarispeed()
+    private var sirenBuffers: [AVAudioPCMBuffer] = []
+    private var sirenOn = false
+    /// 0 gasolina, 1 eléctrico, 2 diésel, 3 deportivo, 4 pesado.
+    private let profile: Int
     private var ready = false
     private var muted = false
 
@@ -129,20 +135,71 @@ final class EngineSound {
         return buffer
     }
 
-    init() {
+    init(profile: Int = 0) {
+        self.profile = profile
         let sampleRate = 44_100.0
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
 
         // Motor: 1 s = 60 ciclos exactos de 60 Hz, para que el bucle no haga clic.
         var noise = SplitMix64(seed: 7)
         guard let loop = Self.makeBuffer(format: format, seconds: 1.0, { t in
-            var s = 0.55 * sin(2 * .pi * 60 * t)
-            s += 0.30 * sin(2 * .pi * 120 * t)
-            s += 0.18 * sin(2 * .pi * 180 * t)
-            s += 0.07 * sin(2 * .pi * 300 * t)
-            s += 0.03 * Double.random(in: -1...1, using: &noise)
+            var s = 0.0
+            switch profile {
+            case 1:
+                // Eléctrico: zumbido limpio y agudo, casi sin ruido.
+                s = 0.34 * sin(2 * .pi * 240 * t) + 0.22 * sin(2 * .pi * 480 * t)
+                s += 0.10 * sin(2 * .pi * 960 * t) + 0.08 * sin(2 * .pi * 120 * t)
+            case 2:
+                // Diésel: golpeteo grave a 20 pulsos por segundo.
+                let knock = 0.55 + 0.45 * pow(abs(sin(.pi * 20 * t)), 6)
+                s = (0.5 * sin(2 * .pi * 40 * t) + 0.3 * sin(2 * .pi * 80 * t) + 0.12 * sin(2 * .pi * 160 * t)) * knock
+                s += 0.05 * Double.random(in: -1...1, using: &noise)
+            case 3:
+                // Deportivo: grave y rasposo, con muchos armónicos.
+                for h in 1...7 { s += sin(2 * .pi * 80 * Double(h) * t) / Double(h) * 0.30 }
+                s += 0.05 * Double.random(in: -1...1, using: &noise)
+            case 4:
+                // Pesado: rumor muy grave.
+                s = 0.6 * sin(2 * .pi * 30 * t) + 0.35 * sin(2 * .pi * 60 * t) + 0.2 * sin(2 * .pi * 90 * t)
+                s += 0.07 * Double.random(in: -1...1, using: &noise)
+            default:
+                s = 0.55 * sin(2 * .pi * 60 * t)
+                s += 0.30 * sin(2 * .pi * 120 * t)
+                s += 0.18 * sin(2 * .pi * 180 * t)
+                s += 0.07 * sin(2 * .pi * 300 * t)
+                s += 0.03 * Double.random(in: -1...1, using: &noise)
+            }
             return s * 0.5
         }) else { return }
+
+        // Bocina: dos tonos a la vez, corta o doble pitido.
+        effects[.horn] = Self.makeBuffer(format: format, seconds: 0.5) { t in
+            let env = min(1, t / 0.01) * min(1, (0.5 - t) / 0.03)
+            return 0.22 * (sin(2 * .pi * 420 * t) + sin(2 * .pi * 530 * t)) * env
+        }
+        effects[.hornDouble] = Self.makeBuffer(format: format, seconds: 0.55) { t in
+            let local = t < 0.25 ? t : t - 0.3
+            guard local >= 0, local < 0.25 else { return 0 }
+            let env = min(1, local / 0.008) * min(1, (0.25 - local) / 0.02)
+            return 0.22 * (sin(2 * .pi * 470 * t) + sin(2 * .pi * 590 * t)) * env
+        }
+
+        // Sirenas (bucles): ambulancia (dos tonos), policía (barrido lento), bomberos (barrido rápido).
+        func sirenBuffer(seconds: Double, _ freq: @escaping (Double) -> Double) -> AVAudioPCMBuffer? {
+            var phase = 0.0
+            return Self.makeBuffer(format: format, seconds: seconds) { t in
+                phase += 2 * .pi * freq(t) / sampleRate
+                let edge = min(1, t / 0.004) * min(1, (seconds - t) / 0.004)
+                return 0.28 * (sin(phase) + 0.35 * sin(2 * phase) + 0.15 * sin(3 * phase)) * edge
+            }
+        }
+        let amb = sirenBuffer(seconds: 2.0) { t in
+            let hi = Int(t / 0.5) % 2 == 0
+            return hi ? 960 : 770
+        }
+        let pol = sirenBuffer(seconds: 3.0) { t in 900 + 380 * sin(2 * .pi * t / 3.0 - .pi / 2) }
+        let fire = sirenBuffer(seconds: 2.0) { t in 760 + 520 * (t.truncatingRemainder(dividingBy: 0.4) / 0.4) }
+        if let amb, let pol, let fire { sirenBuffers = [amb, pol, fire] }
 
         // Moneda: dos notas agudas.
         effects[.coin] = Self.makeBuffer(format: format, seconds: 0.24) { t in
@@ -230,6 +287,10 @@ final class EngineSound {
         engine.attach(player)
         engine.attach(varispeed)
         engine.attach(sfx)
+        engine.attach(siren)
+        engine.attach(sirenSpeed)
+        engine.connect(siren, to: sirenSpeed, format: format)
+        engine.connect(sirenSpeed, to: engine.mainMixerNode, format: format)
         engine.attach(musicBase)
         engine.attach(musicLead)
         engine.connect(musicBase, to: engine.mainMixerNode, format: format)
@@ -290,9 +351,33 @@ final class EngineSound {
         if !sfx.isPlaying { sfx.play() }
     }
 
+    /// Empieza la sirena: 0 ambulancia, 1 policía, 2 bomberos.
+    func startSiren(_ kind: Int) {
+        guard ready, !muted, kind >= 0, kind < sirenBuffers.count else { return }
+        siren.stop()
+        siren.volume = 0
+        siren.scheduleBuffer(sirenBuffers[kind], at: nil, options: .loops, completionHandler: nil)
+        siren.play()
+        sirenOn = true
+    }
+
+    /// Volumen (0...1) y efecto Doppler (1 = sin cambio) según dónde esté el vehículo.
+    func updateSiren(volume: Double, doppler: Double) {
+        guard ready, sirenOn else { return }
+        siren.volume = muted ? 0 : Float(max(0, min(1, volume)) * 0.6)
+        sirenSpeed.rate = Float(max(0.8, min(1.2, doppler)))
+    }
+
+    func stopSiren() {
+        guard sirenOn else { return }
+        sirenOn = false
+        siren.stop()
+    }
+
     func setMuted(_ on: Bool) {
         muted = on
         guard ready else { return }
+        if on { siren.volume = 0 }
         player.volume = on ? 0 : 0.2
         sfx.volume = on ? 0 : 0.8
         musicBase.volume = on ? 0 : 0.12
@@ -303,6 +388,7 @@ final class EngineSound {
         guard ready else { return }
         player.stop()
         sfx.stop()
+        siren.stop()
         musicBase.stop()
         musicLead.stop()
         engine.stop()

@@ -211,6 +211,9 @@ final class GameScene: SKScene {
     private var priorityVehicle: Vehicle?
     private var priorityLane = -1
     private var priorityBeep = 0.0
+    private var landmark = 0
+    private var landmarkY: CGFloat = 0
+    private var landmarkSide = 1
 
     private var hudAcc = 0.0
     private var lastScore = -1
@@ -258,7 +261,8 @@ final class GameScene: SKScene {
         GamepadInput.shared.onMove = { [weak self] delta in self?.requestMove(delta) }
         GamepadInput.shared.start()
         if soundOn {
-            let sound = EngineSound()
+            let profiles = ["relampago": 1, "cometa": 1, "furgo": 2, "taxi": 2, "deportivo": 3, "blindado": 4, "excavadora": 4]
+            let sound = EngineSound(profile: profiles[car.id] ?? 0)
             sound.start()
             engine = sound
         }
@@ -578,6 +582,8 @@ final class GameScene: SKScene {
             v.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
         vehicles.removeAll()
+        engine?.stopSiren()
+        landmark = 0
         priorityVehicle = nil
         priorityLane = -1
         priorityIn = Double.random(in: 25...40)
@@ -993,6 +999,26 @@ final class GameScene: SKScene {
     /// De vez en cuando llega por detrás una ambulancia, un coche de policía o un camión de
     /// bomberos por el carril del jugador: hay que apartarse. El resto del tráfico se aparta también.
     private func priorityLogic(_ dt: Double, _ rel: CGFloat) {
+        if landmark != 0 {
+            landmarkY -= rel
+            if landmarkY < -laneW * 14 { landmark = 0 }
+        }
+        for t in vehicles where t.thief && !t.hit {
+            t.node.position.y += rel * 0.6
+            t.erratic -= dt
+            if t.erratic <= 0 && !t.swerving {
+                t.erratic = Double.random(in: 0.9...1.7)
+                let dir = Bool.random() ? 1 : -1
+                for d in [dir, -dir] {
+                    let to = t.laneIndex + d
+                    if to >= 0, to <= 3, laneIsClear(to, around: t.node.position.y, half: t.node.size.height / 2, except: t) {
+                        t.swerving = true
+                        t.swerveTo = to
+                        break
+                    }
+                }
+            }
+        }
         guard let pv = priorityVehicle else {
             guard mode != .daily, stage >= 1, exitNode == nil, launch > 0.9, !dying, !airborne,
                   stageTime > 4, stageTime < stageDuration - 9 else { return }
@@ -1004,16 +1030,21 @@ final class GameScene: SKScene {
         if pv.node.parent == nil || pv.node.position.y - pv.node.size.height / 2 > size.height + 40 {
             pv.node.removeFromParent()
             vehicles.removeAll { $0 === pv }
+            engine?.stopSiren()
             priorityVehicle = nil
             priorityLane = -1
             priorityIn = Double.random(in: 35...60)
             return
         }
         pv.node.position.y += rel * 1.45
+        // La sirena suena más fuerte cuanto más cerca está, con efecto Doppler al pasar.
+        let dist = (pv.node.position.y - p.y) / laneW
+        engine?.updateSiren(volume: 1 - min(1, abs(Double(dist)) / 22), doppler: dist < 0 ? 1.07 : 0.93)
         priorityBeep -= dt
-        if priorityBeep <= 0 && pv.node.position.y < p.y {
-            priorityBeep = 0.8
-            haptic(heavy: false)
+        if priorityBeep <= 0 && dist < 0 {
+            // La vibración se acelera según se acerca.
+            priorityBeep = max(0.22, min(0.9, Double(-dist) * 0.07))
+            haptic(heavy: dist > -4)
         }
         if !pv.moved && !pv.hit && pv.node.position.y - pv.node.size.height / 2 > p.y + player.size.height / 2 {
             pv.moved = true
@@ -1067,8 +1098,35 @@ final class GameScene: SKScene {
                 }
             }
         }
-        emit(.banner("¡\(names[service]) por detrás! Apártate de su carril", .bad))
-        engine?.play(.nearMiss)
+        // Destino de la urgencia: edificio junto a la carretera (incendio, hospital, comisaría).
+        landmark = service == 2 ? 1 : (service == 0 ? 2 : 3)
+        landmarkY = size.height + laneW * 10
+        landmarkSide = Bool.random() ? 1 : -1
+        if service == 1 {
+            // Un ladrón huye por delante: más lento que el tráfico y cambia de carril sin avisar.
+            let ty = size.height + laneW * 2
+            let taken = Set(vehicles.filter { abs($0.node.position.y - ty) < laneW * 3.5 }.map { $0.laneIndex })
+            let options = [0, 1, 2, 3].filter { $0 != lane && !taken.contains($0) }
+            if let tl = options.randomElement() {
+                let tsz = vehicleSize(.car)
+                let ttex = texture("v-car-thief") {
+                    TextureFactory.vehicleImage(size: tsz, body: RGB(0.10, 0.10, 0.12), accent: RGB(0.80, 0.10, 0.10), kind: .car)
+                }
+                let tnode = SKSpriteNode(texture: ttex, size: tsz)
+                tnode.position = CGPoint(x: laneX(tl), y: ty)
+                vehiclesNode.addChild(tnode)
+                let thief = Vehicle(node: tnode, kind: .car, laneIndex: tl)
+                thief.body = RGB(0.10, 0.10, 0.12)
+                thief.accent = RGB(0.80, 0.10, 0.10)
+                thief.thief = true
+                thief.erratic = 0.8
+                vehicles.append(thief)
+            }
+        }
+        let alerts = ["¡Ambulancia por detrás hacia el hospital! Apártate", "¡Policía persiguiendo a un ladrón! Apártate",
+                      "¡Bomberos hacia un incendio! Apártate"]
+        emit(.banner(alerts[service], .bad))
+        engine?.startSiren(service)
         haptic(heavy: true)
     }
 
@@ -1387,6 +1445,11 @@ final class GameScene: SKScene {
         guard !v.hit, v.minGap > -carW * 0.2 else { return }
 
         let gap = v.minGap
+        // A veces el conductor protesta con la bocina cuando pasas muy cerca.
+        if gap < carW * 0.15 && Double.random(in: 0..<1) < 0.22 {
+            let honk: SoundEffect = Bool.random() ? .horn : .hornDouble
+            engine?.play(honk)
+        }
         let name: String
         let base: Int
         let color: SKColor
@@ -2174,6 +2237,9 @@ struct Snapshot3D {
     var exitNumber = 0
     var exitSide = 1
     var exitStation = false
+    var landmark = 0
+    var landmarkY: CGFloat = 0
+    var landmarkSide = 1
     var cars: [Car] = []
     var coins: [Spot] = []
     var ground: [Spot] = []
@@ -2216,6 +2282,9 @@ extension GameScene {
             s.exitSide = exitSide
             s.exitStation = exitStation
         }
+        s.landmark = landmark
+        s.landmarkY = landmarkY
+        s.landmarkSide = landmarkSide
         s.cars = vehicles.filter { $0.node.parent != nil }.map { v in
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,

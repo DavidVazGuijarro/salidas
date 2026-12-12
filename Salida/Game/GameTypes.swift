@@ -91,6 +91,9 @@ final class Vehicle {
     var warn = 0.0
     /// Vehículo prioritario (ambulancia, policía, bomberos): viene por detrás más rápido que el jugador.
     var priority = false
+    /// Ladrón que huye de la policía: va más lento que el tráfico y cambia de carril sin avisar.
+    var thief = false
+    var erratic = 0.0
     /// Carril del jugador al acercarse y si se ha movido para esquivarlo.
     var watchLane = -1
     var moved = false

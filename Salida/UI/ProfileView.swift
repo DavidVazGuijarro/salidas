@@ -5,6 +5,7 @@ struct ProfileView: View {
     @EnvironmentObject private var store: GameStore
     @AppStorage("salida.swipe") private var swipe = 22.0
     @AppStorage("salida.buttons") private var buttons = false
+    @AppStorage("salida.ghost") private var ghost = false
     @State private var code = ""
     @State private var codeError = false
     @State private var reward: Int?
@@ -190,6 +191,17 @@ struct ProfileView: View {
                 Text("Botones en pantalla")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
+            }
+            .tint(Theme.sign.shade(1.7).color)
+            Toggle(isOn: $ghost) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Coche fantasma en la ruta diaria")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Text("Muestra translúcido tu mejor intento de hoy.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
             }
             .tint(Theme.sign.shade(1.7).color)
         }

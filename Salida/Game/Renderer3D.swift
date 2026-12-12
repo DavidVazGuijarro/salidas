@@ -1084,6 +1084,7 @@ final class Renderer3D: ObservableObject {
         syncGround(s, k: k, wx: wx, wz: wz)
         syncPickups(s, wx: wx, wz: wz)
         syncExit(s, k: k, wz: wz)
+        syncLandmark(s, wz: wz)
         syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 4.0) * s.jump, game: game)
     }
 
@@ -1210,6 +1211,117 @@ final class Renderer3D: ObservableObject {
             node.removeFromParentNode()
             groundNodes[id] = nil
         }
+    }
+
+    // MARK: - Edificios de urgencias
+
+    private var landmarkNode: SCNNode?
+    private var landmarkKey = -1
+
+    /// Edificio junto a la carretera hacia el que va el vehículo prioritario:
+    /// una casa en llamas, un hospital o una comisaría.
+    private func syncLandmark(_ s: Snapshot3D, wz: (CGFloat) -> CGFloat) {
+        guard s.landmark != 0 else {
+            landmarkNode?.removeFromParentNode()
+            landmarkNode = nil
+            landmarkKey = -1
+            return
+        }
+        let side: CGFloat = s.landmarkSide < 0 ? -1 : 1
+        let key = s.landmark * 10 + (s.landmarkSide < 0 ? 1 : 0)
+        if landmarkNode == nil || landmarkKey != key {
+            landmarkNode?.removeFromParentNode()
+            let root = SCNNode()
+            let face: CGFloat = -side * .pi / 2
+            func block(_ w: CGFloat, _ h: CGFloat, _ d: CGFloat, _ m: SCNMaterial, x: CGFloat = 0, y: CGFloat, z: CGFloat = 0) {
+                let n = SCNNode(geometry: SCNBox(width: w, height: h, length: d, chamferRadius: 0.1))
+                n.geometry?.materials = [m]
+                n.position = v3(x, y, z)
+                root.addChildNode(n)
+            }
+            let toRoad: CGFloat = -side * 4.55
+            switch s.landmark {
+            case 1:
+                // Casa en llamas
+                let wall = mat(SKColor(red: 0.30, green: 0.22, blue: 0.18, alpha: 1), shiny: 0.2)
+                let roof = mat(SKColor(red: 0.16, green: 0.10, blue: 0.09, alpha: 1), shiny: 0.2)
+                let glow = SKColor(red: 1, green: 0.45, blue: 0.08, alpha: 1)
+                block(9, 5, 9, wall, y: 2.5)
+                block(9.6, 0.8, 9.6, roof, y: 5.4)
+                for zz in [-2.5, 2.5] as [CGFloat] {
+                    block(0.2, 1.4, 1.6, mat(glow, shiny: 0.2, emission: glow), x: toRoad, y: 2.8, z: zz)
+                }
+                let fire = SCNParticleSystem()
+                fire.birthRate = 55
+                fire.particleLifeSpan = 0.9
+                fire.particleLifeSpanVariation = 0.4
+                fire.particleVelocity = 4.5
+                fire.emittingDirection = v3(0, 1, 0)
+                fire.spreadingAngle = 28
+                fire.emitterShape = SCNBox(width: 6, height: 0.1, length: 6, chamferRadius: 0)
+                fire.particleImage = TextureFactory.glowImage()
+                fire.particleSize = 1.8
+                fire.particleSizeVariation = 0.8
+                fire.particleColor = SKColor(red: 1, green: 0.42, blue: 0.05, alpha: 0.9)
+                fire.blendMode = .additive
+                let fireNode = SCNNode()
+                fireNode.position = v3(0, 5.6, 0)
+                fireNode.addParticleSystem(fire)
+                root.addChildNode(fireNode)
+                let smoke = SCNParticleSystem()
+                smoke.birthRate = 12
+                smoke.particleLifeSpan = 3.2
+                smoke.particleVelocity = 3
+                smoke.emittingDirection = v3(0, 1, 0)
+                smoke.spreadingAngle = 18
+                smoke.particleImage = TextureFactory.glowImage()
+                smoke.particleSize = 4
+                smoke.particleSizeVariation = 1.5
+                smoke.particleColor = SKColor(white: 0.18, alpha: 0.55)
+                smoke.blendMode = .alpha
+                let smokeNode = SCNNode()
+                smokeNode.position = v3(0, 7, 0)
+                smokeNode.addParticleSystem(smoke)
+                root.addChildNode(smokeNode)
+            case 2:
+                // Hospital: edificio blanco con cruz roja
+                let wall = mat(SKColor(white: 0.92, alpha: 1), shiny: 0.3)
+                let red = SKColor(red: 0.9, green: 0.1, blue: 0.12, alpha: 1)
+                let pane = SKColor(red: 0.55, green: 0.80, blue: 1, alpha: 1)
+                block(10, 9, 12, wall, y: 4.5)
+                block(0.25, 3.0, 0.9, mat(red, shiny: 0.3, emission: red), x: toRoad, y: 7.3)
+                block(0.25, 0.9, 3.0, mat(red, shiny: 0.3, emission: red), x: toRoad, y: 7.3)
+                for row in 0..<2 {
+                    for col in 0..<3 {
+                        block(0.15, 1.1, 1.5, mat(pane, shiny: 0.8, emission: SKColor(red: 0.1, green: 0.18, blue: 0.26, alpha: 1)),
+                              x: toRoad, y: 1.8 + CGFloat(row) * 2.2, z: (CGFloat(col) - 1) * 3.4)
+                    }
+                }
+                let text = textNode("HOSPITAL", color: red, size: 1.1)
+                text.position = v3(toRoad - side * 0.2, 4.9, 0)
+                text.eulerAngles = v3(0, face, 0)
+                root.addChildNode(text)
+            default:
+                // Comisaría: edificio azul con cartel luminoso
+                let wall = mat(SKColor(red: 0.20, green: 0.27, blue: 0.42, alpha: 1), shiny: 0.3)
+                let blue = SKColor(red: 0.2, green: 0.45, blue: 1, alpha: 1)
+                block(10, 7, 12, wall, y: 3.5)
+                block(0.25, 1.1, 8, mat(blue, shiny: 0.3, emission: blue), x: toRoad, y: 5.8)
+                for col in 0..<3 {
+                    block(0.15, 1.2, 1.5, mat(SKColor(white: 0.85, alpha: 1), shiny: 0.8,
+                                              emission: SKColor(red: 0.12, green: 0.14, blue: 0.2, alpha: 1)),
+                          x: toRoad, y: 2.0, z: (CGFloat(col) - 1) * 3.4)
+                }
+                let text = textNode("POLICÍA", color: SKColor.white, size: 1.0)
+                text.position = v3(toRoad - side * 0.3, 5.8, 0)
+                text.eulerAngles = v3(0, face, 0)
+                root.addChildNode(text)
+            }
+            entities.addChildNode(root)
+            landmarkNode = root
+            landmarkKey = key
+        }
+        landmarkNode?.position = v3(side * (laneUnits * 2.5 + 7.5), 0, wz(s.landmarkY))
     }
 
     private func syncExit(_ s: Snapshot3D, k: CGFloat, wz: (CGFloat) -> CGFloat) {
