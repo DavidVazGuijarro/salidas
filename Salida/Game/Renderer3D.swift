@@ -1009,10 +1009,11 @@ final class Renderer3D: ObservableObject {
             base.geometry?.materials = [mat(SKColor(white: 0.08, alpha: 1), shiny: 0.5)]
             base.position = v3(0, roofY + 0.05, barZ)
             root.addChildNode(base)
-            let colors = [SKColor(red: 1, green: 0.08, blue: 0.08, alpha: 1), SKColor(red: 0.1, green: 0.35, blue: 1, alpha: 1)]
+            // En Cataluña los tres servicios (Mossos, SEM y Bombers) llevan luces azules.
+            let colors = [SKColor(red: 0.1, green: 0.35, blue: 1, alpha: 1), SKColor(red: 0.25, green: 0.55, blue: 1, alpha: 1)]
             for (i, col) in colors.enumerated() {
                 let sign: CGFloat = i == 0 ? -1 : 1
-                let dim = SKColor(red: i == 0 ? 0.25 : 0.03, green: 0.03, blue: i == 0 ? 0.03 : 0.3, alpha: 1)
+                let dim = SKColor(red: 0.03, green: 0.06, blue: 0.3, alpha: 1)
                 let lit = SCNNode()
                 for cell in 0..<2 {
                     let x = sign * w * (0.09 + 0.19 * CGFloat(cell))

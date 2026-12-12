@@ -572,7 +572,28 @@ enum TextureFactory {
                 ctx.addLine(to: CGPoint(x: 0, y: H))
                 ctx.closePath()
                 ctx.fillPath()
-                drawFitText(ctx, "mossos d'esquadra", center: CGPoint(x: W * 0.52, y: H * 0.52), maxWidth: W * 0.62,
+                // Cuña azul en diagonal a la altura de las puertas, con un filete rojo
+                ctx.setFillColor(blue)
+                ctx.move(to: CGPoint(x: W * 0.36, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W * 0.64, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W * 0.58, y: H * 0.64))
+                ctx.addLine(to: CGPoint(x: W * 0.40, y: H * 0.64))
+                ctx.closePath()
+                ctx.fillPath()
+                ctx.setFillColor(red)
+                ctx.move(to: CGPoint(x: W * 0.34, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W * 0.355, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W * 0.395, y: H * 0.64))
+                ctx.addLine(to: CGPoint(x: W * 0.38, y: H * 0.64))
+                ctx.closePath()
+                ctx.fillPath()
+                // Distintivo 112 en la aleta trasera
+                let rd = CGRect(x: W * 0.04, y: H * 0.50, width: min(W, H) * 0.20, height: min(W, H) * 0.20)
+                ctx.setFillColor(white)
+                ctx.fillEllipse(in: rd)
+                drawFitText(ctx, "112", center: CGPoint(x: rd.midX, y: rd.midY), maxWidth: rd.width * 0.7,
+                            maxSize: rd.height * 0.4, color: CGColor(gray: 0.1, alpha: 1))
+                drawFitText(ctx, "mossos d'esquadra", center: CGPoint(x: W * 0.52, y: H * 0.46), maxWidth: W * 0.62,
                             maxSize: H * 0.26, color: blue)
                 drawFitText(ctx, "policia", center: CGPoint(x: W * 0.18, y: H * 0.64), maxWidth: W * 0.18,
                             maxSize: H * 0.14, color: blue)
@@ -595,9 +616,12 @@ enum TextureFactory {
                 ctx.fillPath()
                 drawFitText(ctx, "AMBULÀNCIA", center: CGPoint(x: W * 0.5, y: H * 0.86), maxWidth: W * 0.66,
                             maxSize: H * 0.13, color: CGColor(gray: 0.08, alpha: 1))
+                // Ventanilla oscura de la puerta con la estrella de la vida
+                ctx.setFillColor(CGColor(red: 0.07, green: 0.10, blue: 0.14, alpha: 0.95))
+                ctx.fill(CGRect(x: W * 0.46, y: H * 0.50, width: W * 0.30, height: H * 0.28))
                 // Estrella de la vida (azul)
-                let c = CGPoint(x: W * 0.20, y: H * 0.64)
-                let r = min(W, H) * 0.12
+                let c = CGPoint(x: W * 0.61, y: H * 0.64)
+                let r = min(W, H) * 0.10
                 ctx.setFillColor(CGColor(red: 0.10, green: 0.35, blue: 0.85, alpha: 1))
                 for k in 0..<3 {
                     ctx.saveGState()
@@ -608,10 +632,13 @@ enum TextureFactory {
                 }
                 // Distintivo 112
                 ctx.setFillColor(CGColor(red: 0.10, green: 0.35, blue: 0.85, alpha: 1))
-                let d = CGRect(x: W * 0.62, y: H * 0.56, width: min(W, H) * 0.22, height: min(W, H) * 0.22)
+                let d = CGRect(x: W * 0.16, y: H * 0.50, width: min(W, H) * 0.26, height: min(W, H) * 0.26)
+                ctx.setFillColor(white)
                 ctx.fillEllipse(in: d)
-                drawFitText(ctx, "112", center: CGPoint(x: d.midX, y: d.midY), maxWidth: d.width * 0.8,
-                            maxSize: d.height * 0.4, color: white)
+                drawFitText(ctx, "112", center: CGPoint(x: d.midX, y: d.midY + d.height * 0.06), maxWidth: d.width * 0.7,
+                            maxSize: d.height * 0.34, color: CGColor(gray: 0.1, alpha: 1))
+                drawFitText(ctx, "emergències", center: CGPoint(x: d.midX, y: d.midY - d.height * 0.22), maxWidth: d.width * 0.8,
+                            maxSize: d.height * 0.12, color: CGColor(gray: 0.1, alpha: 1))
                 drawFitText(ctx, "emergències mèdiques", center: CGPoint(x: W * 0.52, y: H * 0.40), maxWidth: W * 0.34,
                             maxSize: H * 0.05, color: CGColor(gray: 0.1, alpha: 1))
                 drawFitText(ctx, "Generalitat de Catalunya", center: CGPoint(x: W * 0.28, y: H * 0.30), maxWidth: W * 0.30,
@@ -670,15 +697,34 @@ enum TextureFactory {
             }
             switch service {
             case 0:
-                chevrons(y: H * 0.05, h: H * 0.34, a: red, b: yellow)
-                drawFitText(ctx, "SEM", center: CGPoint(x: W * 0.30, y: H * 0.72), maxWidth: W * 0.30,
-                            maxSize: H * 0.2, color: blue)
-                drawFitText(ctx, "112", center: CGPoint(x: W * 0.72, y: H * 0.72), maxWidth: W * 0.24,
-                            maxSize: H * 0.2, color: blue)
+                // Puertas traseras: texto especular arriba, ventana oscura con estrella, 112 y chevrones grandes
+                ctx.saveGState()
+                ctx.translateBy(x: W, y: 0)
+                ctx.scaleBy(x: -1, y: 1)
+                drawFitText(ctx, "AMBULÀNCIA", center: CGPoint(x: W * 0.5, y: H * 0.94), maxWidth: W * 0.7,
+                            maxSize: H * 0.07, color: CGColor(gray: 0.08, alpha: 1))
+                ctx.restoreGState()
+                ctx.setFillColor(CGColor(red: 0.07, green: 0.10, blue: 0.14, alpha: 0.95))
+                ctx.fill(CGRect(x: W * 0.08, y: H * 0.50, width: W * 0.84, height: H * 0.38))
+                ctx.setFillColor(CGColor(red: 0.10, green: 0.35, blue: 0.85, alpha: 1))
+                let sc = CGPoint(x: W * 0.30, y: H * 0.69)
+                let sr = H * 0.15
+                for k in 0..<3 {
+                    ctx.saveGState()
+                    ctx.translateBy(x: sc.x, y: sc.y)
+                    ctx.rotate(by: CGFloat(k) * .pi / 3)
+                    ctx.fill(CGRect(x: -sr * 0.16, y: -sr, width: sr * 0.32, height: sr * 2))
+                    ctx.restoreGState()
+                }
+                ctx.setFillColor(white)
+                ctx.fillEllipse(in: CGRect(x: W * 0.72, y: H * 0.74, width: H * 0.12, height: H * 0.12))
+                drawFitText(ctx, "112", center: CGPoint(x: W * 0.72 + H * 0.06, y: H * 0.80), maxWidth: H * 0.09,
+                            maxSize: H * 0.05, color: blue)
+                chevrons(y: H * 0.04, h: H * 0.40, a: red, b: yellow)
             case 1:
-                chevrons(y: H * 0.12, h: H * 0.36, a: red, b: white)
-                drawFitText(ctx, "POLICIA", center: CGPoint(x: W * 0.5, y: H * 0.78), maxWidth: W * 0.7,
-                            maxSize: H * 0.26, color: blue)
+                chevrons(y: H * 0.06, h: H * 0.55, a: red, b: white)
+                drawFitText(ctx, "POLICIA", center: CGPoint(x: W * 0.5, y: H * 0.82), maxWidth: W * 0.6,
+                            maxSize: H * 0.22, color: blue)
             default:
                 chevrons(y: H * 0.06, h: H * 0.20, a: red, b: white)
                 drawFitText(ctx, "bombers", center: CGPoint(x: W * 0.5, y: H * 0.62), maxWidth: W * 0.5,

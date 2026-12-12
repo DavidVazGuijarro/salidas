@@ -152,6 +152,7 @@ final class GameScene: SKScene {
     private var chaserOn = false
     private var chaserGap: CGFloat = 2.3
     private var chaserNear = 0.0
+    private var chaserLane = 1
     private var deathReason = "Fin del viaje"
     // Policía: aviso por no cambiar de carril y órdenes de arrimarse al arcén
     private var sameLaneTime = 0.0
@@ -1300,18 +1301,34 @@ final class GameScene: SKScene {
         let backY = player.position.y - laneW * chaserGap + CGFloat(sin(elapsed * 1.1)) * laneW * 0.08
         if !chaserOn {
             chaserOn = true
-            chaser.position = CGPoint(x: player.position.x, y: backY)
+            chaserLane = max(-1, min(4, currentLane))
+            chaser.position = CGPoint(x: laneX(chaserLane), y: backY)
         }
-        // Se aparta del carril por el que viene un vehículo prioritario.
-        var targetX = player.position.x
-        var follow: CGFloat = 3.2
-        if priorityVehicle != nil && priorityLane >= 0 {
-            follow = 5
-            let px = laneX(priorityLane)
-            if abs(player.position.x - px) < laneW * 0.6 {
-                targetX = laneX(priorityLane <= 1 ? priorityLane + 1 : priorityLane - 1)
+        // Sigue al jugador carril a carril, pero solo entra en un carril si no hay ningún coche cerca.
+        let want = max(-1, min(4, currentLane))
+        func blocked(_ lane: Int) -> Bool {
+            let band = chaser.size.height + laneW * 2.0
+            for v in vehicles where !v.hit && v.node.parent != nil {
+                let below = v.priority ? laneW * 6 : laneW * 2
+                let dy = v.node.position.y - chaser.position.y
+                let reach = (v.node.size.height + chaser.size.height) / 2
+                if dy > reach + band * 0.5 || dy < -(reach + below) { continue }
+                if abs(v.node.position.x - laneX(lane)) < laneW * 0.9 { return true }
+            }
+            return false
+        }
+        if want != chaserLane {
+            let step = want > chaserLane ? 1 : -1
+            if !blocked(chaserLane + step) { chaserLane += step }
+        } else if blocked(chaserLane) {
+            // Viene un coche por su carril: se mueve a uno libre de al lado.
+            for d in [-1, 1] where chaserLane + d >= -1 && chaserLane + d <= 4 && !blocked(chaserLane + d) {
+                chaserLane += d
+                break
             }
         }
+        let targetX = laneX(chaserLane)
+        let follow: CGFloat = priorityVehicle != nil ? 5 : 3.2
         let dx = targetX - chaser.position.x
         chaser.position.x += dx * min(1, CGFloat(dt) * follow)
         chaser.position.y = backY
