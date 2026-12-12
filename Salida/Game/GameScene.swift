@@ -147,6 +147,9 @@ final class GameScene: SKScene {
     private var closeRows = 0
     private var closeTotal = 0
     private var lastRowTruck = false
+    /// Coche de policía que persigue al jugador todo el rato (solo visual, no choca ni cuenta como tráfico).
+    private let chaser = SKSpriteNode(color: .clear, size: CGSize(width: 10, height: 10))
+    private var chaserOn = false
     private var slowmo = 0.0
     private var lastSlowmo = -10.0
     var ghostTrack: [Float] = []
@@ -594,7 +597,8 @@ final class GameScene: SKScene {
         landmark = 0
         priorityVehicle = nil
         priorityLane = -1
-        priorityIn = Double.random(in: 12...22)
+        priorityIn = Double.random(in: 10...16)
+        chaserOn = false
         for c in coins {
             c.node.run(SKAction.sequence([SKAction.fadeOut(withDuration: 0.3), SKAction.removeFromParent()]))
         }
@@ -689,6 +693,7 @@ final class GameScene: SKScene {
         for v in vehicles { v.node.position.y -= rel }
         priorityLogic(dt, rel)
         mergeOutOfClosedLane()
+        updateChaser(dt)
         updateBikes(dt)
         updateCoins(rel, cdt)
         updatePickups(rel)
@@ -1058,11 +1063,11 @@ final class GameScene: SKScene {
             }
         }
         guard let pv = priorityVehicle else {
-            guard stage >= 1, exitNode == nil, launch > 0.9, !dying, !airborne,
-                  stageTime > 4, stageTime < stageDuration - 9 else { return }
-            // La cuenta atrás sigue aunque haya un corte; el vehículo solo sale con la vía despejada.
+            // La cuenta atrás corre siempre; el vehículo solo sale con la vía despejada y en mitad del tramo.
             priorityIn -= dt
-            if priorityIn <= 0 && closedLane == nil { spawnPriority() }
+            guard priorityIn <= 0, exitNode == nil, closedLane == nil, launch > 0.9, !dying, !airborne,
+                  stageTime > 4, stageTime < stageDuration - 9 else { return }
+            spawnPriority()
             return
         }
         let p = player.position
@@ -1073,7 +1078,7 @@ final class GameScene: SKScene {
             emit(.siren(nil))
             priorityVehicle = nil
             priorityLane = -1
-            priorityIn = Double.random(in: 25...40)
+            priorityIn = Double.random(in: 14...24)
             return
         }
         pv.node.position.y += rel * 1.45
@@ -1267,6 +1272,20 @@ final class GameScene: SKScene {
                 }
             }
         }
+    }
+
+    private func updateChaser(_ dt: Double) {
+        guard running, !dying else { chaserOn = false; return }
+        chaser.size = vehicleSize(.car)
+        let backY = player.position.y - laneW * 1.45 + CGFloat(sin(elapsed * 1.1)) * laneW * 0.1
+        if !chaserOn {
+            chaserOn = true
+            chaser.position = CGPoint(x: player.position.x, y: backY)
+        }
+        let dx = player.position.x - chaser.position.x
+        chaser.position.x += dx * min(1, CGFloat(dt) * 3.2)
+        chaser.position.y = backY
+        chaser.zRotation = max(-0.25, min(0.25, -dx / laneW * 0.35))
     }
 
     /// Los coches que aún van por el carril cortado, por delante del jugador, se incorporan al contiguo en cuanto hay hueco.
@@ -1818,7 +1837,7 @@ final class GameScene: SKScene {
         } else if roll < 0.60 {
             kind = .crack
         } else if roll < 0.74 {
-            kind = .cones
+            kind = .pothole
         } else if roll < 0.88 {
             kind = .oil
         } else {
@@ -2455,6 +2474,13 @@ extension GameScene {
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
                            flash: v.warn > 0, taxi: v.taxi, service: v.service, signal: v.warn > 0 ? v.swerveDir : 0)
+        }
+        if chaserOn {
+            s.cars.append(Snapshot3D.Car(id: ObjectIdentifier(chaser), x: chaser.position.x, y: chaser.position.y,
+                                         w: chaser.size.width, l: chaser.size.height, kind: .car,
+                                         body: RGB(0.96, 0.97, 0.98), accent: RGB(0.08, 0.14, 0.45),
+                                         alpha: 1, rot: chaser.zRotation, emergency: true, flash: false,
+                                         taxi: false, service: 1, signal: 0))
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
