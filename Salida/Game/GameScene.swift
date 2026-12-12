@@ -688,6 +688,7 @@ final class GameScene: SKScene {
         let rel = roadSpeed * closing * cdt
         for v in vehicles { v.node.position.y -= rel }
         priorityLogic(dt, rel)
+        mergeOutOfClosedLane()
         updateBikes(dt)
         updateCoins(rel, cdt)
         updatePickups(rel)
@@ -1143,6 +1144,14 @@ final class GameScene: SKScene {
                 o.didSwerve = true
             }
         }
+        // Monedas, potenciadores y obstáculos que había por delante en ese carril desaparecen.
+        let py = player.position.y
+        for c in coins where c.lane == edge && c.node.position.y > py { c.node.removeFromParent() }
+        coins.removeAll { $0.node.parent == nil && !$0.taken }
+        for pk in pickups where pk.lane == edge && pk.node.position.y > py { pk.node.removeFromParent() }
+        pickups.removeAll { $0.node.parent == nil }
+        for h in hazards where h.lane == edge && h.node.position.y > py { h.node.removeFromParent() }
+        hazards.removeAll { $0.node.parent == nil }
         openExtraLane(Double(rows) * 2.2 + 6, left: edge == 3)
         emit(.banner("Carril \(edge == 0 ? "izquierdo" : "derecho") cerrado por obras", .info))
         return true
@@ -1256,6 +1265,20 @@ final class GameScene: SKScene {
                     v.node.position.x += dx > 0 ? stepX : -stepX
                     v.node.zRotation = dx > 0 ? -0.25 : 0.25
                 }
+            }
+        }
+    }
+
+    /// Los coches que aún van por el carril cortado, por delante del jugador, se incorporan al contiguo en cuanto hay hueco.
+    private func mergeOutOfClosedLane() {
+        guard let edge = closedLane else { return }
+        let into = edge == 0 ? 1 : 2
+        for o in vehicles where o.laneIndex == edge && !o.hit && !o.swerving && !o.priority && !o.thief
+            && o.kind != .boss && o.node.position.y > player.position.y + laneW * 1.5 {
+            if laneIsClear(into, around: o.node.position.y, half: o.node.size.height / 2, except: o) {
+                o.swerving = true
+                o.swerveTo = into
+                o.didSwerve = true
             }
         }
     }
