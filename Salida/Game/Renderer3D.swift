@@ -84,6 +84,7 @@ final class Renderer3D: ObservableObject {
     private let tunnelRoot = SCNNode()
     private var tunnelLamps: [(node: SCNNode, z0: CGFloat)] = []
     private var roadMaterial: SCNMaterial?
+    private var profileCache: [String: SCNGeometry] = [:]
     private var wasAirborne = false
 
     private var carNodes: [ObjectIdentifier: SCNNode] = [:]
@@ -529,6 +530,40 @@ final class Renderer3D: ObservableObject {
             n.position = v3(x, y, z)
             return n
         }
+        /// Copa: planos cruzados con la textura pintada (más un plano horizontal en los frondosos).
+        func crownMat(_ key: String, _ base: RGB, conifer: Bool, snow: Bool, seed: UInt64) -> SCNMaterial {
+            let m = SCNMaterial()
+            m.lightingModel = .lambert
+            m.diffuse.contents = cached(key) { TextureFactory.crownImage(base: base, conifer: conifer, snow: snow, seed: seed) }
+            m.diffuse.mipFilter = .linear
+            m.isDoubleSided = true
+            m.writesToDepthBuffer = false
+            return m
+        }
+        func crown(width: CGFloat, height: CGFloat, y: CGFloat, _ m: SCNMaterial, flat: Bool) -> SCNNode {
+            let node = SCNNode()
+            for k in 0..<3 {
+                let plane = SCNNode(geometry: SCNPlane(width: width, height: height))
+                plane.geometry?.materials = [m]
+                plane.eulerAngles = v3(0, CGFloat(k) * .pi / 3, 0)
+                node.addChildNode(plane)
+            }
+            if flat {
+                let top = SCNNode(geometry: SCNPlane(width: width * 0.78, height: width * 0.78))
+                top.geometry?.materials = [m]
+                top.eulerAngles = v3(-.pi / 2, 0, 0)
+                top.position = v3(0, height * 0.06, 0)
+                node.addChildNode(top)
+            }
+            node.position = v3(0, y, 0)
+            return node
+        }
+        let snowy = style.name == "Nieve"
+        let crownMats: [SCNMaterial] = (0..<3).map { v in
+            crownMat("crown-b-\(style.name)-\(v)", style.deco.shade([1.3, 1.0, 0.8][v]), conifer: false, snow: false, seed: UInt64(40 + v))
+        }
+        let coniferMat = crownMat("crown-c-\(style.name)", style.deco.shade(1.15), conifer: true, snow: snowy, seed: 7)
+
         func arm(_ rad: CGFloat, _ len: CGFloat, _ m: SCNMaterial, _ x: CGFloat, _ y: CGFloat) -> SCNNode {
             let n = cyl(rad, len, m, x, y)
             n.eulerAngles = v3(0, 0, .pi / 2)
@@ -560,23 +595,16 @@ final class Renderer3D: ObservableObject {
                     tree.addChildNode(arm(0.2, 0.7, cactusMat, -0.4, 1.7))
                 }
             } else if conifer && i % 4 != 0 {
-                tree.addChildNode(cyl(0.22, 1.3, trunkMat, 0, 0.65))
-                let radii: [CGFloat] = [1.7, 1.35, 1.0]
-                for (j, rad) in radii.enumerated() {
-                    let cone = SCNNode(geometry: SCNCone(topRadius: 0, bottomRadius: rad, height: 1.9))
-                    cone.geometry?.materials = [j % 2 == 0 ? leafA : leafC]
-                    cone.position = v3(0, 2.0 + CGFloat(j) * 1.15, 0)
-                    tree.addChildNode(cone)
-                }
+                tree.addChildNode(cyl(0.2, 1.0, trunkMat, 0, 0.5))
+                tree.addChildNode(crown(width: 4.2, height: 6.4, y: 3.5, coniferMat, flat: false))
             } else if i % 7 == 3 {
-                tree.addChildNode(ball(0.95, leafB, 0, 0.5, 0, sy: 0.7))
-                tree.addChildNode(ball(0.7, leafA, 0.8, 0.35, 0.2, sy: 0.7))
+                tree.addChildNode(crown(width: 2.6, height: 1.9, y: 0.95, crownMats[i % 3], flat: true))
             } else {
-                tree.addChildNode(cyl(0.3, 2.4, trunkMat, 0, 1.2))
-                tree.addChildNode(ball(1.7, i % 3 == 0 ? leafB : leafA, 0, 3.4, 0, sy: 1.05))
-                tree.addChildNode(ball(1.2, leafC, 1.0, 3.0, 0.5, sy: 1.0))
-                tree.addChildNode(ball(1.1, leafB, -0.9, 3.1, -0.4, sy: 1.0))
-                tree.addChildNode(ball(0.9, leafA, 0.1, 4.3, -0.2, sy: 1.0))
+                let trunk = SCNNode(geometry: SCNCone(topRadius: 0.17, bottomRadius: 0.34, height: 2.8))
+                trunk.geometry?.materials = [trunkMat]
+                trunk.position = v3(0, 1.4, 0)
+                tree.addChildNode(trunk)
+                tree.addChildNode(crown(width: 5.6, height: 5.0, y: 4.0, crownMats[i % 3], flat: true))
             }
             tree.scale = v3(sc, sc, sc)
             tree.eulerAngles = v3(0, r() * 6, 0)
@@ -780,18 +808,33 @@ final class Renderer3D: ObservableObject {
         let wheelZs: [CGFloat]
         switch kind {
         case .car:
-            box(w, 0.62, l, 0.22, bodyMat, y: 0.68)
-            box(w * 0.14, 0.03, l * 0.92, 0, accentMat, y: 1.0)
-            box(w * 0.84, 0.5, l * 0.30, 0.16, glass, y: 1.22, z: l * 0.10)
-            box(w * 0.78, 0.07, l * 0.28, 0.03, bodyDark, y: 1.5, z: l * 0.10)
-            slab(w * 0.80, 0.05, hypot(l * 0.15, 0.5), tilt: -atan2(0.5, l * 0.15), y: 1.24, z: -l * 0.125, glass)
-            slab(w * 0.80, 0.05, hypot(l * 0.13, 0.5), tilt: atan2(0.5, l * 0.13), y: 1.24, z: l * 0.315, glass)
+            func P(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
+            let ck = "car-\(Int(l * 20))-\(Int(w * 20))"
+            // Carrocería baja (capó, aletas y maletero) y cabina por encima
+            root.addChildNode(profileNode(ck + "b", P([(-0.5, 0.32), (-0.5, 0.60), (-0.485, 0.88), (-0.40, 0.95), (-0.10, 0.98),
+                                                      (0.18, 0.98), (0.38, 0.90), (0.48, 0.78), (0.5, 0.60), (0.5, 0.32)]),
+                                          width: w, chamfer: 0.06, bodyMat))
+            let cabinPts: [(CGFloat, CGFloat)] = [(-0.31, 0.92), (-0.18, 1.38), (-0.06, 1.52), (0.06, 1.52), (0.21, 1.02), (0.24, 0.92)]
+            root.addChildNode(profileNode(ck + "c", P(cabinPts), width: w * 0.88, chamfer: 0.04, bodyDark))
+            // Ventanillas laterales (más anchas que la cabina para asomar por los lados)
+            root.addChildNode(profileNode(ck + "g", P([(-0.29, 0.97), (-0.175, 1.36), (-0.07, 1.47), (0.05, 1.47), (0.185, 1.05), (0.21, 0.97)]),
+                                          width: w * 0.9, chamfer: 0, glass))
+            // Luneta y parabrisas inclinados
+            slab(w * 0.80, 0.05, hypot(l * 0.13, 0.46) + 0.02, tilt: atan2(0.46, l * 0.13), y: 1.15, z: l * 0.25, glass)
+            slab(w * 0.80, 0.05, hypot(l * 0.15, 0.50) + 0.02, tilt: -atan2(0.50, l * 0.15), y: 1.27, z: -l * 0.135, glass)
+            // Franja lateral de color
+            box(w * 1.006, 0.06, l * 0.74, 0, accentMat, y: 0.60)
             wheelZs = [-l * 0.30, l * 0.30]
         case .van:
-            box(w, 0.7, l, 0.2, bodyMat, y: 0.74)
-            box(w * 0.94, 1.1, l * 0.66, 0.15, mat(body.shade(1.12).sk, shiny: 0.6), y: 1.5, z: l * 0.16)
-            box(w * 0.84, 0.5, l * 0.24, 0.12, glass, y: 1.35, z: -l * 0.30)
-            box(w * 0.96, 0.12, l * 0.66, 0, accentMat, y: 1.35, z: l * 0.16)
+            func P(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
+            let vk = "van-\(Int(l * 20))-\(Int(w * 20))"
+            root.addChildNode(profileNode(vk + "b", P([(-0.5, 0.34), (-0.5, 2.05), (-0.47, 2.25), (-0.38, 2.30), (0.02, 2.30), (0.10, 2.2),
+                                                      (0.27, 1.35), (0.32, 1.12), (0.46, 1.05), (0.5, 0.90), (0.5, 0.34)]),
+                                          width: w * 0.96, chamfer: 0.08, bodyMat))
+            root.addChildNode(profileNode(vk + "g", P([(-0.04, 2.12), (0.09, 2.14), (0.255, 1.40), (-0.04, 1.40)]),
+                                          width: w * 0.985, chamfer: 0, glass))
+            slab(w * 0.86, 0.05, hypot(l * 0.17, 0.85) + 0.02, tilt: -atan2(0.85, l * 0.17), y: 1.78, z: -l * 0.185, glass)
+            box(w * 0.97, 0.12, l * 0.82, 0, accentMat, y: 1.0, z: l * 0.05)
             wheelZs = [-l * 0.30, l * 0.28]
         case .truck:
             box(w * 0.96, 0.7, l, 0.15, bodyDark, y: 0.78)
@@ -875,9 +918,10 @@ final class Renderer3D: ObservableObject {
         // Faros y pilotos
         let head = mat(SKColor(white: 1, alpha: 1), shiny: 1, emission: SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1))
         let tail = mat(SKColor(red: 0.5, green: 0, blue: 0, alpha: 1), shiny: 0.5, emission: SKColor(red: 1, green: 0.1, blue: 0.1, alpha: 1))
+        let lampY: CGFloat = kind == .car ? 0.70 : 0.78
         for side in [-1.0, 1.0] as [CGFloat] {
-            box(w * 0.22, 0.16, 0.06, 0.02, head, y: 0.78, z: -l / 2 - 0.01, x: side * w * 0.3)
-            box(w * 0.22, 0.16, 0.06, 0.02, tail, y: 0.78, z: l / 2 + 0.01, x: side * w * 0.3)
+            box(w * 0.22, 0.16, 0.06, 0.02, head, y: lampY, z: -l / 2 - 0.01, x: side * w * 0.3)
+            box(w * 0.22, 0.16, 0.06, 0.02, tail, y: lampY, z: l / 2 + 0.01, x: side * w * 0.3)
         }
 
         // Parachoques, parrilla, matrícula, piloto corrido y retrovisores
@@ -889,9 +933,9 @@ final class Renderer3D: ObservableObject {
             box(w * 0.26, 0.13, 0.03, 0.01, mat(SKColor.white, shiny: 0.3), y: 0.52, z: l / 2 + 0.07)
             if kind == .car || kind == .van {
                 box(w * 0.74, 0.05, 0.04, 0, tail, y: 0.92, z: l / 2 + 0.01)
-                let mz: CGFloat = kind == .car ? -l * 0.17 : -l * 0.28
+                let mz: CGFloat = kind == .car ? -l * 0.20 : -l * 0.27
                 for side in [-1.0, 1.0] as [CGFloat] {
-                    box(0.14, 0.1, 0.2, 0.03, bodyDark, y: kind == .car ? 1.06 : 1.2, z: mz, x: side * (w / 2 + 0.08))
+                    box(0.14, 0.1, 0.2, 0.03, bodyDark, y: kind == .car ? 1.06 : 1.45, z: mz, x: side * (w / 2 + 0.08))
                 }
             }
         }
@@ -900,15 +944,15 @@ final class Renderer3D: ObservableObject {
         if taxi {
             let lit = SKColor(red: 1, green: 0.95, blue: 0.7, alpha: 1)
             box(w * 0.34, 0.2, 0.3, 0.05, mat(lit, shiny: 0.4, emission: SKColor(red: 0.6, green: 0.55, blue: 0.3, alpha: 1)),
-                y: 1.66, z: l * 0.10)
+                y: 1.64, z: 0)
         }
 
         // Luces de emergencia (ambulancia)
         if emergency {
             // Barra de luces pegada al techo: dos celdas rojas y dos azules que destellan por turnos (doble destello).
             // Posición de la barra según el vehículo: techo del coche, de la furgoneta o de la cabina.
-            let roofY: CGFloat = kind == .car ? 1.58 : (kind == .truck ? 2.22 : 2.06)
-            let barZ: CGFloat = kind == .car ? l * 0.06 : (kind == .truck ? -l * 0.38 : -l * 0.12)
+            let roofY: CGFloat = kind == .car ? 1.55 : (kind == .truck ? 2.22 : 2.33)
+            let barZ: CGFloat = kind == .car ? 0 : (kind == .truck ? -l * 0.38 : l * 0.05)
             let base = SCNNode(geometry: SCNBox(width: w * 0.74, height: 0.1, length: 0.36, chamferRadius: 0.03))
             base.geometry?.materials = [mat(SKColor(white: 0.08, alpha: 1), shiny: 0.5)]
             base.position = v3(0, roofY + 0.05, barZ)
@@ -974,6 +1018,41 @@ final class Renderer3D: ObservableObject {
         let bb = SCNBillboardConstraint()
         bb.freeAxes = .all
         node.constraints = [bb]
+        return node
+    }
+
+    /// Silueta lateral extruida a lo ancho: en el perfil, x positiva = delante del vehículo, y = altura.
+    /// Las esquinas del polígono se redondean con curvas, así la carrocería no parece una caja.
+    private func profileNode(_ key: String, _ pts: [CGPoint], width: CGFloat, chamfer: CGFloat, _ m: SCNMaterial) -> SCNNode {
+        let geo: SCNGeometry
+        if let cachedGeo = profileCache[key], let copy = cachedGeo.copy() as? SCNGeometry {
+            geo = copy
+        } else {
+            func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+            let path = CGMutablePath()
+            let n = pts.count
+            path.move(to: mid(pts[n - 1], pts[0]))
+            for i in 0..<n {
+                path.addQuadCurve(to: mid(pts[i], pts[(i + 1) % n]), control: pts[i])
+            }
+            path.closeSubpath()
+            #if canImport(UIKit)
+            let bp = UIBezierPath(cgPath: path)
+            #else
+            let bp = NSBezierPath(cgPath: path)
+            #endif
+            let shape = SCNShape(path: bp, extrusionDepth: width)
+            shape.chamferRadius = chamfer
+            shape.flatness = 0.03
+            profileCache[key] = shape
+            geo = (shape.copy() as? SCNGeometry) ?? shape
+        }
+        geo.materials = [m]
+        let node = SCNNode(geometry: geo)
+        // Centra la extrusión y gira el perfil: +x del perfil pasa a ser hacia delante (-Z)
+        let (mn, mx) = node.boundingBox
+        node.pivot = SCNMatrix4MakeTranslation(0, 0, (mn.z + mx.z) / 2)
+        node.eulerAngles = v3(0, .pi / 2, 0)
         return node
     }
 

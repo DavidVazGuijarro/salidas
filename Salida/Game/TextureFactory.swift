@@ -510,6 +510,94 @@ enum TextureFactory {
         }
     }
 
+    /// Copa de árbol pintada con volumen y luz (se usa en planos cruzados).
+    /// Frondoso: racimo de bolas con luz arriba a la izquierda y hojas sueltas. Conífera: pisos en zigzag, con nieve opcional.
+    static func crownImage(base: RGB, conifer: Bool, snow: Bool, seed: UInt64) -> CGImage? {
+        render(size: CGSize(width: 256, height: 256), scale: 1) { ctx in
+            var g = SplitMix64(seed: seed)
+            func rnd() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
+            let space = CGColorSpaceCreateDeviceRGB()
+            if !conifer {
+                // Sombra de fondo para dar profundidad
+                ctx.setFillColor(base.shade(0.5).cg)
+                ctx.fillEllipse(in: CGRect(x: 28, y: 36, width: 200, height: 176))
+                for _ in 0..<20 {
+                    let cx = 128 + (rnd() - 0.5) * 120
+                    let cy = 128 + (rnd() - 0.5) * 100
+                    let r = 36 + rnd() * 30
+                    let colors = [base.shade(1.5).cg, base.shade(1.05).cg, base.shade(0.62).cg] as CFArray
+                    guard let grad = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.5, 1]) else { continue }
+                    ctx.saveGState()
+                    ctx.addEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+                    ctx.clip()
+                    ctx.drawRadialGradient(grad, startCenter: CGPoint(x: cx - r * 0.35, y: cy + r * 0.35), startRadius: 0,
+                                           endCenter: CGPoint(x: cx, y: cy), endRadius: r * 1.05, options: [])
+                    ctx.restoreGState()
+                }
+                // Hojas sueltas que rompen el contorno
+                for _ in 0..<260 {
+                    let a = rnd() * .pi * 2
+                    let d = sqrt(rnd())
+                    let x = 128 + cos(a) * 104 * d
+                    let y = 128 + sin(a) * 92 * d
+                    let r = 2.5 + rnd() * 4.5
+                    let light = rnd() < 0.5
+                    ctx.setFillColor((light ? base.shade(1.6) : base.shade(0.55)).cg.copy(alpha: 0.55) ?? base.cg)
+                    ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                }
+            } else {
+                for t in 0..<4 {
+                    let yb = 14 + CGFloat(t) * 52
+                    let half: CGFloat = (112 - CGFloat(t) * 24)
+                    let top = yb + 104
+                    let path = CGMutablePath()
+                    path.move(to: CGPoint(x: 128, y: top))
+                    let teeth = 6
+                    path.addLine(to: CGPoint(x: 128 + half, y: yb + 10))
+                    for i in 0..<teeth {
+                        let x0 = 128 + half - CGFloat(i) * (half * 2 / CGFloat(teeth))
+                        let x1 = x0 - half * 2 / CGFloat(teeth)
+                        path.addLine(to: CGPoint(x: (x0 + x1) / 2, y: yb - 4))
+                        path.addLine(to: CGPoint(x: x1, y: yb + 10))
+                    }
+                    path.closeSubpath()
+                    ctx.saveGState()
+                    ctx.addPath(path)
+                    ctx.clip()
+                    let colors = [base.shade(1.45).cg, base.shade(0.62).cg] as CFArray
+                    if let grad = CGGradient(colorsSpace: space, colors: colors, locations: [0, 1]) {
+                        ctx.drawLinearGradient(grad, start: CGPoint(x: 100, y: top), end: CGPoint(x: 160, y: yb - 4), options: [])
+                    }
+                    // Mitad derecha en sombra
+                    ctx.setFillColor(CGColor(gray: 0, alpha: 0.2))
+                    ctx.fill(CGRect(x: 128, y: yb - 6, width: half, height: 120))
+                    // Ramas: rayitas más claras
+                    ctx.setStrokeColor(base.shade(1.7).cg.copy(alpha: 0.35) ?? base.cg)
+                    ctx.setLineWidth(2)
+                    for _ in 0..<14 {
+                        let sx = 128 + (rnd() - 0.5) * half * 1.2
+                        let sy = yb + 20 + rnd() * 60
+                        ctx.move(to: CGPoint(x: sx, y: sy))
+                        ctx.addLine(to: CGPoint(x: sx + (rnd() - 0.5) * 22, y: sy - 16 - rnd() * 10))
+                    }
+                    ctx.strokePath()
+                    if snow {
+                        ctx.setFillColor(CGColor(gray: 0.97, alpha: 0.95))
+                        ctx.move(to: CGPoint(x: 128, y: top + 2))
+                        ctx.addLine(to: CGPoint(x: 128 + half * 0.62, y: top - 42))
+                        ctx.addLine(to: CGPoint(x: 128 + half * 0.30, y: top - 36))
+                        ctx.addLine(to: CGPoint(x: 128, y: top - 50))
+                        ctx.addLine(to: CGPoint(x: 128 - half * 0.30, y: top - 38))
+                        ctx.addLine(to: CGPoint(x: 128 - half * 0.62, y: top - 42))
+                        ctx.closePath()
+                        ctx.fillPath()
+                    }
+                    ctx.restoreGState()
+                }
+            }
+        }
+    }
+
     static func puddleImage() -> CGImage? {
         render(size: CGSize(width: 64, height: 48)) { ctx in
             ctx.setFillColor(CGColor(red: 0.20, green: 0.38, blue: 0.55, alpha: 0.78))
