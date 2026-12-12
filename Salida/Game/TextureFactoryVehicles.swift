@@ -399,3 +399,21 @@ extension TextureFactory {
         }
     }
 }
+
+extension TextureFactory {
+    /// Línea blanca continua (borde de calzada junto al arcén).
+    static func solidLineImage() -> CGImage? {
+        render(size: CGSize(width: 8, height: 32), scale: 1) { ctx in
+            ctx.setFillColor(CGColor(gray: 0.97, alpha: 0.95))
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 32))
+        }
+    }
+
+    /// Línea blanca discontinua (3 m de trazo y 3 m de hueco): el arcén abierto como carril.
+    static func dashLineImage() -> CGImage? {
+        render(size: CGSize(width: 8, height: 192), scale: 1) { ctx in
+            ctx.setFillColor(CGColor(gray: 0.97, alpha: 0.92))
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 96))
+        }
+    }
+}

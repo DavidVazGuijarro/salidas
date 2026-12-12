@@ -98,7 +98,7 @@ final class GamepadInput {
 // MARK: - Sonido
 
 enum SoundEffect: Hashable {
-    case nearMiss, crash, coin, exit, thud, horn, hornDouble
+    case nearMiss, crash, coin, exit, thud, horn, hornDouble, hornTruck, water
 }
 
 /// Motor sintético (bucle de ondas graves cuyo tono sube con la velocidad)
@@ -201,6 +201,20 @@ final class EngineSound {
             guard local >= 0, local < 0.25 else { return 0 }
             let env = min(1, local / 0.008) * min(1, (0.25 - local) / 0.02)
             return 0.22 * (sin(2 * .pi * 470 * t) + sin(2 * .pi * 590 * t)) * env
+        }
+
+        // Bocina grave de camión y chorro de agua de los bomberos.
+        effects[.hornTruck] = Self.makeBuffer(format: format, seconds: 0.8) { t in
+            let env = min(1, t / 0.02) * min(1, (0.8 - t) / 0.06)
+            return 0.26 * (sin(2 * .pi * 165 * t) + 0.8 * sin(2 * .pi * 208 * t) + 0.3 * sin(2 * .pi * 330 * t)) * env
+        }
+        var waterNoise = SplitMix64(seed: 23)
+        var waterLow = 0.0
+        effects[.water] = Self.makeBuffer(format: format, seconds: 0.9) { t in
+            let n = Double.random(in: -1...1, using: &waterNoise)
+            waterLow += 0.4 * (n - waterLow)
+            let env = min(1, t / 0.08) * min(1, (0.9 - t) / 0.25)
+            return (n - waterLow * 0.5) * 0.24 * env
         }
 
         // Sirenas (bucles): ambulancia (dos tonos), policía (barrido lento), bomberos (barrido rápido).

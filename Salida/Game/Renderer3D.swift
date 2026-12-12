@@ -99,6 +99,10 @@ final class Renderer3D: ObservableObject {
     private var flameFx = SCNNode()
     private var magnetFx = SCNNode()
     private let speedLines = SCNNode()
+    private var shoulderLines: [(rs: SCNNode, rd: SCNNode, ls: SCNNode, ld: SCNNode)] = []
+    private var lensNode: SCNNode?
+    private var damageSmoke: SCNParticleSystem?
+    private var lastHurtCount = 0
     private var speedPS: SCNParticleSystem?
     private var pickupNodes: [ObjectIdentifier: SCNNode] = [:]
     private var camRoll: CGFloat = 0
@@ -365,7 +369,8 @@ final class Renderer3D: ObservableObject {
             // Líneas continuas (borde izquierdo, arcén y borde derecho) y discontinuas
             let lw = 0.22 * ppu
             ctx.setFillColor(CGColor(gray: 1, alpha: 0.95))
-            for wx in [-10.5, -7.5, 4.5, 7.5] as [CGFloat] {
+            // Las líneas junto al arcén (-7.5 y 4.5) se dibujan aparte: continuas o discontinuas según el arcén esté abierto.
+            for wx in [-10.5, 7.5] as [CGFloat] {
                 ctx.fill(CGRect(x: px(wx) - lw / 2, y: 0, width: lw, height: hp))
             }
             ctx.setFillColor(CGColor(gray: 1, alpha: 0.9))
@@ -447,6 +452,7 @@ final class Renderer3D: ObservableObject {
 
         tilesRoot.childNodes.forEach { $0.removeFromParentNode() }
         tiles.removeAll()
+        shoulderLines.removeAll()
         let roadPlane = SCNPlane(width: 24, height: tileLength)
         roadPlane.materials = [roadMat]
         let grassPlane = SCNPlane(width: 60, height: tileLength)
@@ -462,6 +468,26 @@ final class Renderer3D: ObservableObject {
                 grass.position = v3(side * (12 + 30), -0.03, 0)
                 tile.addChildNode(grass)
             }
+            // Líneas junto al arcén: continua cuando el arcén está cerrado, discontinua cuando se abre como carril
+            func edgeLine(_ x: CGFloat, dashed: Bool) -> SCNNode {
+                let plane = SCNPlane(width: 0.22, height: tileLength)
+                let m = flatMaterial(image: dashed ? cached("edgeDash") { TextureFactory.dashLineImage() }
+                                                   : cached("edgeSolid") { TextureFactory.solidLineImage() })
+                m.writesToDepthBuffer = true
+                if dashed {
+                    m.diffuse.wrapT = .repeat
+                    m.diffuse.contentsTransform = SCNMatrix4MakeScale(1, tileLength / 6, 1)
+                }
+                plane.materials = [m]
+                let n = SCNNode(geometry: plane)
+                n.eulerAngles = v3(-.pi / 2, 0, 0)
+                n.position = v3(x, 0.02, 0)
+                n.isHidden = dashed
+                tile.addChildNode(n)
+                return n
+            }
+            shoulderLines.append((edgeLine(4.5, dashed: false), edgeLine(4.5, dashed: true),
+                                  edgeLine(-7.5, dashed: false), edgeLine(-7.5, dashed: true)))
             tilesRoot.addChildNode(tile)
             tiles.append(tile)
         }
@@ -753,6 +779,8 @@ final class Renderer3D: ObservableObject {
     private func applyWeather(_ s: Snapshot3D) {
         rainNode?.removeFromParentNode()
         rainNode = nil
+        lensNode?.removeFromParentNode()
+        lensNode = nil
         headSpot.intensity = 0
 
         let sky: RGB
@@ -783,6 +811,25 @@ final class Renderer3D: ObservableObject {
             node.addParticleSystem(rain)
             fxRoot.addChildNode(node)
             rainNode = node
+            // Gotas pegadas a la lente de la cámara
+            let drops = SCNParticleSystem()
+            drops.birthRate = 9
+            drops.particleLifeSpan = 2.4
+            drops.particleLifeSpanVariation = 1.0
+            drops.particleVelocity = 0
+            drops.acceleration = v3(0, -0.05, 0)
+            drops.emitterShape = SCNPlane(width: 2.2, height: 1.2)
+            drops.particleImage = TextureFactory.glowImage()
+            drops.particleSize = 0.035
+            drops.particleSizeVariation = 0.025
+            drops.particleColor = SKColor(red: 0.85, green: 0.92, blue: 1, alpha: 0.5)
+            drops.blendMode = .alpha
+            drops.isLocal = true
+            let lens = SCNNode()
+            lens.position = v3(0, 0, -1.0)
+            lens.addParticleSystem(drops)
+            cameraNode.addChildNode(lens)
+            lensNode = lens
         case .night:
             sky = RGB(0.07, 0.09, 0.18)
             fogStart = 26; fogEnd = 95; ambient = 420; sun = 160
@@ -939,6 +986,22 @@ final class Renderer3D: ObservableObject {
             helmet.position = v3(0, 2.15, l * 0.06)
             root.addChildNode(helmet)
             box(w * 1.15, 0.08, 0.1, 0.03, wheelMat, y: 1.3, z: -l * 0.30)
+            // Motor, escape cromado, guardabarros, retrovisores y carenado delantero
+            let chromeB = mat(SKColor(white: 0.80, alpha: 1), shiny: 0.9)
+            box(w * 0.42, 0.36, l * 0.22, 0.06, mat(SKColor(white: 0.12, alpha: 1), shiny: 0.5), y: 0.55, z: -l * 0.02)
+            let pipe = SCNNode(geometry: SCNCylinder(radius: 0.075, height: l * 0.46))
+            pipe.geometry?.materials = [chromeB]
+            pipe.eulerAngles = v3(.pi / 2, 0, 0)
+            pipe.position = v3(w * 0.30, 0.48, l * 0.17)
+            root.addChildNode(pipe)
+            box(0.2, 0.2, 0.12, 0.05, mat(SKColor(white: 0.06, alpha: 1), shiny: 0.4), y: 0.48, z: l * 0.41, x: w * 0.30)
+            box(w * 0.32, 0.08, l * 0.20, 0.03, bodyMat, y: 0.95, z: -l * 0.34)
+            box(w * 0.34, 0.07, l * 0.20, 0.03, bodyMat, y: 0.90, z: l * 0.42)
+            box(w * 0.44, 0.5, l * 0.14, 0.1, bodyMat, y: 1.10, z: -l * 0.30)
+            for sx in [-1.0, 1.0] as [CGFloat] {
+                box(0.14, 0.09, 0.05, 0.02, chromeB, y: 1.48, z: -l * 0.27, x: sx * w * 0.64)
+                box(0.03, 0.2, 0.03, 0.01, chromeB, y: 1.38, z: -l * 0.27, x: sx * w * 0.58)
+            }
             if service == 1 {
                 // Moto policial: parabrisas alto, maletas laterales blancas y distintivo azul
                 box(w * 0.7, 0.6, 0.04, 0.02, mat(SKColor(red: 0.6, green: 0.75, blue: 0.9, alpha: 1), shiny: 1), y: 1.72, z: -l * 0.28)
@@ -1496,6 +1559,7 @@ final class Renderer3D: ObservableObject {
 
     private func buildPlayer(_ game: GameScene) {
         playerNode?.removeFromParentNode()
+        damageSmoke = nil
         let car = game.car
         let w = laneUnits * 0.6
         let l = w * car.kind.length
@@ -1657,6 +1721,13 @@ final class Renderer3D: ObservableObject {
                 lamp.node.position.z = SF(sPos - 120)
             }
         }
+        for t in shoulderLines {
+            t.rs.isHidden = s.shoulderR
+            t.rd.isHidden = !s.shoulderR
+            t.ls.isHidden = s.shoulderL
+            t.ld.isHidden = !s.shoulderL
+        }
+        syncDamage(s)
         let off = dist.truncatingRemainder(dividingBy: tileLength)
         for (i, tile) in tiles.enumerated() {
             tile.position = v3(0, 0, 12 - tileLength * CGFloat(i) + off)
@@ -1682,6 +1753,55 @@ final class Renderer3D: ObservableObject {
         syncExit(s, k: k, wz: wz)
         syncLandmark(s, wz: wz)
         syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 4.0) * s.jump, game: game)
+    }
+
+    /// Humo del capó cuando el coche está tocado y chispas al recibir un golpe.
+    private func syncDamage(_ s: Snapshot3D) {
+        guard let node = playerNode else { return }
+        if damageSmoke == nil {
+            let smoke = SCNParticleSystem()
+            smoke.birthRate = 0
+            smoke.particleLifeSpan = 1.4
+            smoke.particleVelocity = 2.2
+            smoke.emittingDirection = v3(0, 1, 0.5)
+            smoke.spreadingAngle = 20
+            smoke.particleImage = TextureFactory.glowImage()
+            smoke.particleSize = 0.7
+            smoke.particleSizeVariation = 0.3
+            smoke.particleColor = SKColor(white: 0.25, alpha: 0.6)
+            smoke.blendMode = .alpha
+            let sn = SCNNode()
+            sn.name = "damageSmoke"
+            sn.position = v3(0, 1.1, -1.6)
+            sn.addParticleSystem(smoke)
+            node.addChildNode(sn)
+            damageSmoke = smoke
+        }
+        let lost = CGFloat(max(0, s.maxLives - s.lives))
+        let frac = s.maxLives > 1 ? lost / CGFloat(s.maxLives - 1) : 0
+        damageSmoke?.birthRate = frac > 0 ? 6 + 22 * min(1, frac) : 0
+        if s.hurtCount != lastHurtCount {
+            lastHurtCount = s.hurtCount
+            let spark = SCNParticleSystem()
+            spark.birthRate = 700
+            spark.emissionDuration = 0.12
+            spark.loops = false
+            spark.particleLifeSpan = 0.5
+            spark.particleVelocity = 7
+            spark.particleVelocityVariation = 3
+            spark.emittingDirection = v3(0, 1, 0)
+            spark.spreadingAngle = 80
+            spark.acceleration = v3(0, -9, 0)
+            spark.particleImage = TextureFactory.glowImage()
+            spark.particleSize = 0.16
+            spark.particleColor = SKColor(red: 1, green: 0.7, blue: 0.2, alpha: 1)
+            spark.blendMode = .additive
+            let sn = SCNNode()
+            sn.position = v3(0, 0.9, -0.8)
+            sn.addParticleSystem(spark)
+            node.addChildNode(sn)
+            sn.runAction(.sequence([.wait(duration: 1.2), .removeFromParentNode()]))
+        }
     }
 
     private func syncPlayer(_ s: Snapshot3D, wx: CGFloat, jumpHeight: CGFloat) {

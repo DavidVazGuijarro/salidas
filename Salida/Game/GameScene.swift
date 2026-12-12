@@ -148,6 +148,14 @@ final class GameScene: SKScene {
     private var closeTotal = 0
     /// Filas iniciales de flechas (3 a 5) antes de que empiecen los conos.
     private var closeArrows = 0
+    /// Presupuesto de eventos: tras un evento grande (obras, urgencia, orden policial, túnel) no empieza otro hasta pasado un rato.
+    private var eventLock = 0.0
+    private var policeHeat = 0.0
+    private var heatLevel = 0
+    private var waterTick = 0.0
+    private var hurtCount = 0
+    private var eventFree: Bool { elapsed >= eventLock }
+    private func lockEvents(_ seconds: Double) { eventLock = max(eventLock, elapsed + seconds) }
     /// Filas previas con las señales laterales de obras antes de las flechas.
     private let closePre = 2
     private var landmarkFire: CGFloat = 1
@@ -798,6 +806,7 @@ final class GameScene: SKScene {
         publishPowers()
         if inTunnel && !tunnelAnnounced {
             tunnelAnnounced = true
+            lockEvents(10)
             emit(.banner("Túnel", .info))
         }
         engine?.setMusicLevel(min(1, Double(combo) / 8 + (turboTime > 0 ? 0.5 : 0)))
@@ -1111,9 +1120,10 @@ final class GameScene: SKScene {
         guard let pv = priorityVehicle else {
             // La cuenta atrás corre siempre; el vehículo solo sale con la vía despejada y en mitad del tramo.
             priorityIn -= dt
-            guard priorityIn <= 0, exitNode == nil, closedLane == nil, launch > 0.9, !dying, !airborne,
+            guard priorityIn <= 0, eventFree, exitNode == nil, closedLane == nil, launch > 0.9, !dying, !airborne,
                   stageTime > 4, stageTime < stageDuration - 9 else { return }
             spawnPriority()
+            lockEvents(12)
             return
         }
         let p = player.position
@@ -1158,11 +1168,24 @@ final class GameScene: SKScene {
             pv.node.position.y += -rel * b + rel * 1.45 * (1 - b) + (ty - pv.node.position.y) * min(1, CGFloat(dt) * 1.5) * b
             if pv.service == 2 && pv.parkT > 1.5 && landmarkFire > 0 {
                 landmarkFire = max(0, landmarkFire - CGFloat(dt) / 6)
+                waterTick -= dt
+                if waterTick <= 0 {
+                    waterTick = 0.85
+                    engine?.play(.water)
+                }
             }
             if pv.service != 2 && pv.parkT > 2.5 && !fireDoused {
                 // Ambulancia: el paciente ingresa; policía: el sospechoso queda detenido.
                 fireDoused = true
                 score += 100
+                coinsEarned += 20
+                if pv.service == 1 {
+                    // El ladrón queda detenido: el coche que huía desaparece y baja la alerta policial.
+                    for t in vehicles where t.thief { t.node.removeFromParent() }
+                    vehicles.removeAll { $0.thief }
+                    policeHeat = 0
+                    emit(.banner("Comisaría: la policía te deja en paz un rato", .good))
+                }
                 floatText(pv.service == 0 ? "¡Paciente ingresado! +100" : "¡Sospechoso detenido! +100",
                           at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
                           color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
@@ -1170,6 +1193,7 @@ final class GameScene: SKScene {
             if pv.service == 2 && landmarkFire <= 0 && !fireDoused {
                 fireDoused = true
                 score += 100
+                coinsEarned += 20
                 floatText("¡Incendio apagado! +100", at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
                           color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
             }
@@ -1218,7 +1242,7 @@ final class GameScene: SKScene {
     /// (si se corta la izquierda se abre el arcén derecho, y a la inversa).
     @discardableResult
     private func startClosure(preferred: Int, rows: Int) -> Bool {
-        guard closedLane == nil, exitNode == nil, !inTunnel, priorityVehicle == nil,
+        guard closedLane == nil, exitNode == nil, !inTunnel, priorityVehicle == nil, eventFree,
               stageTime > 3, stageTime < stageDuration - 16 else { return false }
         // No se corta el lado donde ya hay un arcén abierto o donde está el jugador en él.
         func allowed(_ e: Int) -> Bool {
@@ -1231,6 +1255,7 @@ final class GameScene: SKScene {
         closedLane = edge
         // La primera fila solo lleva el panel y las flechas; los conos empiezan en la siguiente.
         closeArrows = 3 + (rows + stage) % 3
+        lockEvents(14)
         closeRows = rows + closePre + closeArrows
         closeTotal = rows + closePre + closeArrows
         rowsSinceSpecial = 0
@@ -1385,7 +1410,7 @@ final class GameScene: SKScene {
         chaser.size = vehicleSize(.car)
         chaserNear = max(0, chaserNear - dt)
         // Normalmente va a cierta distancia; tras un aviso se acerca y al perder te embiste.
-        let wantGap: CGFloat = dying ? 0.8 : (chaserNear > 0 ? 1.3 : 2.3)
+        let wantGap: CGFloat = dying ? 0.8 : (chaserNear > 0 ? 1.3 : 2.3 - 0.3 * CGFloat(heatLevel))
         chaserGap += (wantGap - chaserGap) * min(1, CGFloat(dt) * (dying ? 5 : 2.5))
         let backY = player.position.y - laneW * chaserGap + CGFloat(sin(elapsed * 1.1)) * laneW * 0.08
         if !chaserOn {
@@ -1435,13 +1460,23 @@ final class GameScene: SKScene {
             nudgeWarned = false
         }
         let calm = stage >= 1 && exitNode == nil && priorityVehicle == nil && launch > 0.9 && !airborne
-        if calm && sameLaneTime > 12 && !nudgeWarned {
+        // Alerta policial: sube con multas y choques, baja conduciendo limpio.
+        policeHeat = max(0, policeHeat - dt / 20)
+        let level = min(2, Int(policeHeat))
+        if level != heatLevel {
+            if level > heatLevel { emit(.banner("Alerta policial: nivel \(level)", .bad)) }
+            else if level == 0 { emit(.banner("Policía: se calma la alerta", .good)) }
+            heatLevel = level
+        }
+        let warnAt = 12.0 - Double(heatLevel) * 2.5
+        let pushAt = 16.0 - Double(heatLevel) * 3.5
+        if calm && sameLaneTime > warnAt && !nudgeWarned {
             nudgeWarned = true
             chaserNear = 5
             emit(.banner("Policía: cambia de carril", .bad))
             engine?.play(.hornDouble)
         }
-        if calm && sameLaneTime > 16 {
+        if calm && sameLaneTime > pushAt {
             // Un toque por detrás te empuja al carril de al lado.
             let maxLane = (exitOpen || extraR > 0) ? 4 : 3
             let minLane = extraL > 0 ? -1 : 0
@@ -1471,6 +1506,7 @@ final class GameScene: SKScene {
                 orderTimer = 0
                 orderIn = Double.random(in: 45...70)
                 coinsEarned += 30
+                policeHeat = max(0, policeHeat - 0.6)
                 emit(.banner("Policía: gracias, circule  +30 monedas", .good))
                 engine?.play(.coin)
             } else if orderTimer <= 0 {
@@ -1479,12 +1515,13 @@ final class GameScene: SKScene {
                 fine(20, "desobedecer a la policía")
             }
         } else if orderIn <= 0 {
-            if calm && closedLane == nil && !inTunnel && extraL <= 0 && extraR <= 0
+            if calm && eventFree && closedLane == nil && !inTunnel && extraL <= 0 && extraR <= 0
                 && stageTime > 5 && stageTime < stageDuration - 16 {
                 openExtraLane(11, left: Bool.random())
                 if extraL > 0 || extraR > 0 {
                     orderLane = extraL > 0 ? -1 : 4
                     orderTimer = 8
+                    lockEvents(10)
                     chaserNear = 3
                     emit(.banner("Policía: arrímate al arcén \(orderLane == 4 ? "derecho" : "izquierdo")", .bad))
                     engine?.play(.hornDouble)
@@ -1501,6 +1538,7 @@ final class GameScene: SKScene {
     private func fine(_ coins: Int, _ reason: String) {
         let loss = min(coinsEarned, coins)
         coinsEarned -= loss
+        policeHeat += 0.8
         emit(.banner("Multa por \(reason)  -\(loss) monedas", .bad))
         engine?.play(.hornDouble)
     }
@@ -1532,6 +1570,9 @@ final class GameScene: SKScene {
                 o.swerveTo = into
                 o.didSwerve = true
                 o.swerveSpeed = 0.7
+                if o.node.position.y - player.position.y < laneW * 9 && Double.random(in: 0..<1) < 0.2 {
+                    engine?.play(o.kind == .truck ? .hornTruck : .horn)
+                }
             }
         }
     }
@@ -1840,7 +1881,7 @@ final class GameScene: SKScene {
         let gap = v.minGap
         // A veces el conductor protesta con la bocina cuando pasas muy cerca.
         if gap < carW * 0.15 && Double.random(in: 0..<1) < (v.taxi ? 0.6 : 0.22) {
-            let honk: SoundEffect = v.taxi ? .hornDouble : (Bool.random() ? .horn : .hornDouble)
+            let honk: SoundEffect = v.kind == .truck ? .hornTruck : (v.taxi ? .hornDouble : (Bool.random() ? .horn : .hornDouble))
             engine?.play(honk)
         }
         let name: String
@@ -1902,6 +1943,8 @@ final class GameScene: SKScene {
             return
         }
         lives -= 1
+        hurtCount += 1
+        policeHeat += 0.4
         combo = 0
         comboTimer = 0
         invulnerable = 1.6
@@ -2689,6 +2732,11 @@ struct Snapshot3D {
     var landmarkY: CGFloat = 0
     var landmarkSide = 1
     var landmarkFire: CGFloat = 1
+    var shoulderR = false
+    var shoulderL = false
+    var lives = 3
+    var maxLives = 3
+    var hurtCount = 0
     var cars: [Car] = []
     var coins: [Spot] = []
     var ground: [Spot] = []
@@ -2735,6 +2783,11 @@ extension GameScene {
         s.landmarkY = landmarkY
         s.landmarkSide = landmarkSide
         s.landmarkFire = landmarkFire
+        s.shoulderR = extraR > 0
+        s.shoulderL = extraL > 0
+        s.lives = lives
+        s.maxLives = maxLives
+        s.hurtCount = hurtCount
         s.cars = vehicles.filter { $0.node.parent != nil }.map { v in
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,
