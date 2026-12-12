@@ -248,6 +248,7 @@ extension TextureFactory {
             mFit(ctx, "mossos", center: CGPoint(x: W * 0.72, y: H * 0.56), maxWidth: W * 0.34, maxSize: H * 0.22, color: blue)
             mFit(ctx, "d'esquadra", center: CGPoint(x: W * 0.72, y: H * 0.32), maxWidth: W * 0.40, maxSize: H * 0.20, color: blue)
             if variant == 4 {
+                mFit(ctx, "trànsit", center: CGPoint(x: W * 0.72, y: H * 0.14), maxWidth: W * 0.30, maxSize: H * 0.14, color: blue)
                 // Trànsit: franja azul bajo el panel
                 ctx.setFillColor(blue)
                 ctx.fill(CGRect(x: W * 0.46, y: H * 0.08, width: W * 0.50, height: H * 0.07))
@@ -414,6 +415,41 @@ extension TextureFactory {
         render(size: CGSize(width: 8, height: 192), scale: 1) { ctx in
             ctx.setFillColor(CGColor(gray: 0.97, alpha: 0.92))
             ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 96))
+        }
+    }
+}
+
+extension TextureFactory {
+    /// Abolladura y arañazos sobre la carrocería (fondo transparente).
+    static func dentImage(seed: Int) -> CGImage? {
+        render(size: CGSize(width: 128, height: 128), scale: 2) { ctx in
+            var g = SplitMix64(seed: UInt64(seed &* 7919 &+ 13))
+            func rnd() -> CGFloat { CGFloat(Double.random(in: 0..<1, using: &g)) }
+            let space = CGColorSpaceCreateDeviceRGB()
+            // Zona hundida: sombra oscura con borde claro
+            let center = CGPoint(x: 64 + (rnd() - 0.5) * 16, y: 64 + (rnd() - 0.5) * 16)
+            let colors = [CGColor(gray: 0, alpha: 0.62), CGColor(gray: 0, alpha: 0.30), CGColor(gray: 0, alpha: 0)] as CFArray
+            if let grad = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.55, 1]) {
+                ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: 46, options: [])
+            }
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.45))
+            ctx.setLineWidth(2.2)
+            ctx.addArc(center: CGPoint(x: center.x - 4, y: center.y + 4), radius: 30, startAngle: 0.5, endAngle: 2.4, clockwise: false)
+            ctx.strokePath()
+            // Pintura raspada y arañazos
+            ctx.setLineCap(.round)
+            for _ in 0..<7 {
+                let a = rnd() * .pi * 2
+                let r0 = 8 + rnd() * 22
+                let len = 12 + rnd() * 28
+                let p0 = CGPoint(x: center.x + cos(a) * r0, y: center.y + sin(a) * r0)
+                let p1 = CGPoint(x: p0.x + cos(a + 0.8) * len, y: p0.y + sin(a + 0.8) * len)
+                ctx.setStrokeColor(rnd() < 0.5 ? CGColor(gray: 0.65, alpha: 0.85) : CGColor(red: 0.30, green: 0.12, blue: 0.08, alpha: 0.8))
+                ctx.setLineWidth(1 + rnd() * 1.4)
+                ctx.move(to: p0)
+                ctx.addLine(to: p1)
+                ctx.strokePath()
+            }
         }
     }
 }

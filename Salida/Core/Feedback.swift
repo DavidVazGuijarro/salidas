@@ -120,6 +120,11 @@ final class EngineSound {
     private let sirenSpeed = AVAudioUnitVarispeed()
     private var sirenBuffers: [AVAudioPCMBuffer] = []
     private var sirenOn = false
+    private let traffic = AVAudioPlayerNode()
+    private let trafficSpeed = AVAudioUnitVarispeed()
+    private var trafficBuffers: [AVAudioPCMBuffer] = []
+    private var trafficKind = -1
+    private var trafficVol: Float = 0
     /// 0 gasolina, 1 eléctrico, 2 diésel, 3 deportivo, 4 pesado.
     private let profile: Int
     private var ready = false
@@ -215,6 +220,21 @@ final class EngineSound {
             waterLow += 0.4 * (n - waterLow)
             let env = min(1, t / 0.08) * min(1, (0.9 - t) / 0.25)
             return (n - waterLow * 0.5) * 0.24 * env
+        }
+
+        // Motores del tráfico (bucles de 1 s): turismo, camión diésel y moto.
+        func engineLoop(_ parts: [(Double, Double)], pulse: Double, depth: Double) -> AVAudioPCMBuffer? {
+            Self.makeBuffer(format: format, seconds: 1.0) { t in
+                var v = 0.0
+                for (f, a) in parts { v += a * sin(2 * .pi * f * t) }
+                let m = 1 - depth + depth * (0.5 + 0.5 * sin(2 * .pi * pulse * t))
+                return 0.30 * v * m
+            }
+        }
+        if let car = engineLoop([(90, 1.0), (180, 0.55), (270, 0.25)], pulse: 6, depth: 0.25),
+           let truck = engineLoop([(55, 1.0), (110, 0.7), (165, 0.35), (220, 0.15)], pulse: 11, depth: 0.55),
+           let bike = engineLoop([(150, 0.9), (300, 0.7), (450, 0.35), (600, 0.15)], pulse: 14, depth: 0.35) {
+            trafficBuffers = [car, truck, bike]
         }
 
         // Sirenas (bucles): ambulancia (dos tonos), policía (barrido lento), bomberos (barrido rápido).
@@ -323,6 +343,10 @@ final class EngineSound {
         engine.attach(siren)
         engine.attach(wind)
         engine.connect(wind, to: engine.mainMixerNode, format: format)
+        engine.attach(traffic)
+        engine.attach(trafficSpeed)
+        engine.connect(traffic, to: trafficSpeed, format: format)
+        engine.connect(trafficSpeed, to: engine.mainMixerNode, format: format)
         engine.attach(sirenSpeed)
         engine.connect(siren, to: sirenSpeed, format: format)
         engine.connect(sirenSpeed, to: engine.mainMixerNode, format: format)
@@ -422,6 +446,30 @@ final class EngineSound {
         sirenSpeed.rate = Float(max(0.8, min(1.2, doppler)))
     }
 
+    /// Motor del vehículo de tráfico más cercano: tipo (0 turismo, 1 camión, 2 moto), volumen y efecto Doppler.
+    /// Con kind < 0 no hay ninguno cerca.
+    func updateTraffic(kind: Int, volume: Double, doppler: Double) {
+        guard ready, !muted, !trafficBuffers.isEmpty else { return }
+        if kind < 0 || kind >= trafficBuffers.count {
+            trafficVol = max(0, trafficVol - 0.08)
+            traffic.volume = trafficVol
+            return
+        }
+        if kind != trafficKind {
+            traffic.stop()
+            traffic.scheduleBuffer(trafficBuffers[kind], at: nil, options: .loops, completionHandler: nil)
+            traffic.volume = trafficVol
+            traffic.play()
+            trafficKind = kind
+        } else if !traffic.isPlaying {
+            traffic.play()
+        }
+        let target = Float(max(0, min(1, volume)) * 0.35)
+        trafficVol += (target - trafficVol) * 0.35
+        traffic.volume = trafficVol
+        trafficSpeed.rate = Float(max(0.8, min(1.25, doppler)))
+    }
+
     func stopSiren() {
         guard sirenOn else { return }
         sirenOn = false
@@ -433,6 +481,7 @@ final class EngineSound {
         guard ready else { return }
         if on {
             siren.volume = 0
+            traffic.volume = 0
             wind.volume = 0
         }
         player.volume = on ? 0 : 0.2
@@ -446,6 +495,7 @@ final class EngineSound {
         player.stop()
         sfx.stop()
         siren.stop()
+        traffic.stop()
         wind.stop()
         musicBase.stop()
         musicLead.stop()

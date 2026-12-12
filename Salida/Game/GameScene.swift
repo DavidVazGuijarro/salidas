@@ -736,6 +736,7 @@ final class GameScene: SKScene {
         spawnLogic(rel, dt)
         exitLogic(cdt)
         collisions(dt)
+        updateTrafficSound()
         comboLogic(dt)
 
         if doubleTime > 0 || rushTime > 0 { score += max(0, score - scoreBefore) }
@@ -1769,6 +1770,24 @@ final class GameScene: SKScene {
     }
 
     // MARK: - Colisiones y puntos
+
+    /// Motor del vehículo más cercano (turismo, camión o moto), con efecto Doppler al pasar.
+    private func updateTrafficSound() {
+        guard running, !dying else { engine?.updateTraffic(kind: -1, volume: 0, doppler: 1); return }
+        let p = player.position
+        var best: Vehicle?
+        var bestD = laneW * 8
+        for v in vehicles where !v.priority && !v.hit && !v.thief {
+            let dx = (v.node.position.x - p.x) * 1.6
+            let dy = v.node.position.y - p.y
+            let d = (dx * dx + dy * dy).squareRoot()
+            if d < bestD { bestD = d; best = v }
+        }
+        guard let v = best else { engine?.updateTraffic(kind: -1, volume: 0, doppler: 1); return }
+        let kind = (v.kind == .truck || v.kind == .boss) ? 1 : (v.kind == .bike ? 2 : 0)
+        let near = 1 - bestD / (laneW * 8)
+        engine?.updateTraffic(kind: kind, volume: Double(near * near), doppler: v.node.position.y < p.y ? 0.92 : 1.07)
+    }
 
     private func collisions(_ dt: Double) {
         invulnerable = max(0, invulnerable - dt)

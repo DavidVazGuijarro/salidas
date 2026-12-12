@@ -103,6 +103,8 @@ final class Renderer3D: ObservableObject {
     private var lensNode: SCNNode?
     private var damageSmoke: SCNParticleSystem?
     private var lastHurtCount = 0
+    private var dentCount = 0
+    private var playerDims = CGSize(width: 1.8, height: 4)
     private var speedPS: SCNParticleSystem?
     private var pickupNodes: [ObjectIdentifier: SCNNode] = [:]
     private var camRoll: CGFloat = 0
@@ -998,6 +1000,11 @@ final class Renderer3D: ObservableObject {
             box(w * 0.32, 0.08, l * 0.20, 0.03, bodyMat, y: 0.95, z: -l * 0.34)
             box(w * 0.34, 0.07, l * 0.20, 0.03, bodyMat, y: 0.90, z: l * 0.42)
             box(w * 0.44, 0.5, l * 0.14, 0.1, bodyMat, y: 1.10, z: -l * 0.30)
+            if service != 1 && abs(style) % 3 == 1 {
+                // Moto de carretera: baúl trasero y pantalla
+                box(w * 0.5, 0.36, l * 0.20, 0.06, accentMat, y: 1.0, z: l * 0.40)
+                box(w * 0.62, 0.55, 0.04, 0.02, mat(SKColor(red: 0.6, green: 0.75, blue: 0.9, alpha: 1), shiny: 1), y: 1.75, z: -l * 0.28)
+            }
             for sx in [-1.0, 1.0] as [CGFloat] {
                 box(0.14, 0.09, 0.05, 0.02, chromeB, y: 1.48, z: -l * 0.27, x: sx * w * 0.64)
                 box(0.03, 0.2, 0.03, 0.01, chromeB, y: 1.38, z: -l * 0.27, x: sx * w * 0.58)
@@ -1560,9 +1567,11 @@ final class Renderer3D: ObservableObject {
     private func buildPlayer(_ game: GameScene) {
         playerNode?.removeFromParentNode()
         damageSmoke = nil
+        dentCount = 0
         let car = game.car
         let w = laneUnits * 0.6
         let l = w * car.kind.length
+        playerDims = CGSize(width: w, height: l)
         let node = buildVehicle(kind: car.kind, w: w, l: l, body: car.body, accent: car.accent, style: playerStyle(car.id))
         node.childNode(withName: "blob", recursively: false)?.removeFromParentNode()
         headlightZ = -l / 2
@@ -1755,6 +1764,46 @@ final class Renderer3D: ObservableObject {
         syncCamera(s, playerWX: wx(s.playerX), jump: (s.big ? 4.4 : 4.0) * s.jump, game: game)
     }
 
+    /// Abolladuras y arañazos que se acumulan en la carrocería con cada vida perdida.
+    private func buildDents(on node: SCNNode, count: Int) {
+        node.childNode(withName: "dents", recursively: false)?.removeFromParentNode()
+        guard count > 0 else { return }
+        let w = playerDims.width, l = playerDims.height
+        let holder = SCNNode()
+        holder.name = "dents"
+        func decal(_ seed: Int, size: CGFloat, pos: SCNVector3, euler: SCNVector3) {
+            let m = SCNMaterial()
+            m.lightingModel = .lambert
+            m.diffuse.contents = cached("dent\(seed)") { TextureFactory.dentImage(seed: seed) }
+            m.writesToDepthBuffer = false
+            let n = SCNNode(geometry: SCNPlane(width: size, height: size))
+            n.geometry?.materials = [m]
+            n.position = pos
+            n.eulerAngles = euler
+            holder.addChildNode(n)
+        }
+        let specs: [(Int, CGFloat, SCNVector3, SCNVector3)] = [
+            (1, 0.95, v3(-(w / 2 + 0.02), 0.72, -l * 0.24), v3(0, -.pi / 2, 0)),
+            (2, 0.85, v3(w * 0.10, 1.04, -l * 0.27), v3(-.pi / 2, 0, 0)),
+            (3, 0.95, v3(w / 2 + 0.02, 0.76, l * 0.20), v3(0, .pi / 2, 0)),
+            (4, 0.9, v3(-w * 0.12, 0.72, l / 2 + 0.03), v3(0, 0, 0)),
+            (5, 0.8, v3(w / 2 + 0.02, 0.70, -l * 0.30), v3(0, .pi / 2, 0))
+        ]
+        for i in 0..<min(count, specs.count) {
+            let sp = specs[i]
+            decal(sp.0, size: sp.1, pos: sp.2, euler: sp.3)
+        }
+        if count >= 2 {
+            // Paragolpes delantero hundido y torcido
+            let bump = SCNNode(geometry: SCNBox(width: w * 0.9, height: 0.16, length: 0.2, chamferRadius: 0.04))
+            bump.geometry?.materials = [mat(SKColor(white: 0.10, alpha: 1), shiny: 0.3)]
+            bump.position = v3(0.05, 0.50, -l / 2 - 0.02)
+            bump.eulerAngles = v3(0.2, 0, 0.08)
+            holder.addChildNode(bump)
+        }
+        node.addChildNode(holder)
+    }
+
     /// Humo del capó cuando el coche está tocado y chispas al recibir un golpe.
     private func syncDamage(_ s: Snapshot3D) {
         guard let node = playerNode else { return }
@@ -1777,7 +1826,12 @@ final class Renderer3D: ObservableObject {
             node.addChildNode(sn)
             damageSmoke = smoke
         }
-        let lost = CGFloat(max(0, s.maxLives - s.lives))
+        let lostCount = max(0, s.maxLives - s.lives)
+        if lostCount != dentCount {
+            dentCount = lostCount
+            buildDents(on: node, count: lostCount)
+        }
+        let lost = CGFloat(lostCount)
         let frac = s.maxLives > 1 ? lost / CGFloat(s.maxLives - 1) : 0
         damageSmoke?.birthRate = frac > 0 ? 6 + 22 * min(1, frac) : 0
         if s.hurtCount != lastHurtCount {
