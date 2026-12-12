@@ -510,6 +510,32 @@ enum TextureFactory {
         }
     }
 
+    /// Panel direccional de chevrones rojos y blancos de las obras (apunta a la derecha o a la izquierda).
+    static func chevronImage(right: Bool) -> CGImage? {
+        render(size: CGSize(width: 192, height: 64)) { ctx in
+            ctx.setFillColor(CGColor(gray: 0.96, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 192, height: 64))
+            ctx.setFillColor(CGColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
+            var x: CGFloat = -20
+            while x < 200 {
+                let d: CGFloat = right ? 1 : -1
+                let x0 = right ? x : 192 - x
+                ctx.move(to: CGPoint(x: x0, y: 0))
+                ctx.addLine(to: CGPoint(x: x0 + 26 * d, y: 32))
+                ctx.addLine(to: CGPoint(x: x0, y: 64))
+                ctx.addLine(to: CGPoint(x: x0 + 14 * d, y: 64))
+                ctx.addLine(to: CGPoint(x: x0 + 40 * d, y: 32))
+                ctx.addLine(to: CGPoint(x: x0 + 14 * d, y: 0))
+                ctx.closePath()
+                ctx.fillPath()
+                x += 48
+            }
+            ctx.setStrokeColor(CGColor(gray: 0.1, alpha: 1))
+            ctx.setLineWidth(5)
+            ctx.stroke(CGRect(x: 2.5, y: 2.5, width: 187, height: 59))
+        }
+    }
+
     /// Copa de árbol pintada con volumen y luz (se usa en planos cruzados).
     /// Frondoso: racimo de bolas con luz arriba a la izquierda y hojas sueltas. Conífera: pisos en zigzag, con nieve opcional.
     static func crownImage(base: RGB, conifer: Bool, snow: Bool, seed: UInt64) -> CGImage? {

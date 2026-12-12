@@ -1118,7 +1118,33 @@ final class Renderer3D: ObservableObject {
                 band.geometry?.materials = [white]
                 band.position = v3(x * w * 0.3, 0.68, 0)
                 root.addChildNode(band)
+                if x == 0 {
+                    // Baliza ámbar intermitente sobre el cono central
+                    let amber = SKColor(red: 1, green: 0.62, blue: 0.05, alpha: 1)
+                    let lamp = SCNNode(geometry: SCNSphere(radius: 0.17))
+                    lamp.geometry?.materials = [mat(amber, shiny: 0.2, emission: amber)]
+                    lamp.position = v3(0, 1.22, 0)
+                    lamp.runAction(.repeatForever(.sequence([.fadeOpacity(to: 0.15, duration: 0.35), .fadeOpacity(to: 1, duration: 0.35)])))
+                    root.addChildNode(lamp)
+                }
             }
+        case 10, 11:
+            // Panel direccional de chevrones sobre un poste
+            let postMat = mat(SKColor(white: 0.25, alpha: 1), shiny: 0.3)
+            for px in [-0.7, 0.7] as [CGFloat] {
+                let post = SCNNode(geometry: SCNCylinder(radius: 0.05, height: 1.3))
+                post.geometry?.materials = [postMat]
+                post.position = v3(px, 0.65, 0)
+                root.addChildNode(post)
+            }
+            let board = SCNPlane(width: 2.1, height: 0.7)
+            let isRight = kind == 10
+            board.materials = [flatMaterial(image: cached(isRight ? "chevR" : "chevL") {
+                TextureFactory.chevronImage(right: isRight)
+            })]
+            let boardNode = SCNNode(geometry: board)
+            boardNode.position = v3(0, 1.35, 0)
+            root.addChildNode(boardNode)
         case 5:
             // Peaje: dos casetas laterales y un dintel azul
             let booth = mat(SKColor(white: 0.78, alpha: 1), shiny: 0.4)
