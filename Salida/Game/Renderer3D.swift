@@ -363,12 +363,12 @@ final class Renderer3D: ObservableObject {
             ctx.fill(CGRect(x: px(7.5) - 0.18 * ppu, y: 0, width: 0.18 * ppu, height: hp))
 
             // Líneas continuas (borde izquierdo, arcén y borde derecho) y discontinuas
-            let lw = 0.16 * ppu
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.92))
+            let lw = 0.22 * ppu
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.95))
             for wx in [-10.5, -7.5, 4.5, 7.5] as [CGFloat] {
                 ctx.fill(CGRect(x: px(wx) - lw / 2, y: 0, width: lw, height: hp))
             }
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.82))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.9))
             for wx in [-4.5, -1.5, 1.5] as [CGFloat] {
                 var y: CGFloat = 0
                 while y < H {
@@ -1662,6 +1662,32 @@ final class Renderer3D: ObservableObject {
             }
             node.opacity = c.alpha
             node.eulerAngles = v3(0, c.rot, 0)
+            // Chorro de agua de los bomberos hacia el edificio en llamas
+            let sprayNode = node.childNode(withName: "spray", recursively: false)
+            if c.spray && sprayNode == nil {
+                let dir: CGFloat = s.landmarkSide < 0 ? -1 : 1
+                let water = SCNParticleSystem()
+                water.birthRate = 320
+                water.particleLifeSpan = 0.75
+                water.particleLifeSpanVariation = 0.1
+                water.particleVelocity = 7.5
+                water.particleVelocityVariation = 0.8
+                water.emittingDirection = v3(dir * 0.8, 0.9, 0)
+                water.spreadingAngle = 4
+                water.acceleration = v3(0, -9, 0)
+                water.particleImage = TextureFactory.glowImage()
+                water.particleSize = 0.34
+                water.particleSizeVariation = 0.1
+                water.particleColor = SKColor(red: 0.72, green: 0.88, blue: 1, alpha: 0.9)
+                water.blendMode = .additive
+                let spout = SCNNode()
+                spout.name = "spray"
+                spout.position = v3(dir * 0.5, 3.1, -c.l * k * 0.1)
+                spout.addParticleSystem(water)
+                node.addChildNode(spout)
+            } else if !c.spray, let sprayNode {
+                sprayNode.removeFromParentNode()
+            }
         }
         for (id, node) in carNodes where !seen.contains(id) {
             node.removeFromParentNode()
@@ -1747,6 +1773,8 @@ final class Renderer3D: ObservableObject {
     // MARK: - Edificios de urgencias
 
     private var landmarkNode: SCNNode?
+    private var fireSystem: SCNParticleSystem?
+    private var fireNodeRef: SCNNode?
     private var landmarkKey = -1
 
     /// Edificio junto a la carretera hacia el que va el vehículo prioritario:
@@ -1799,6 +1827,8 @@ final class Renderer3D: ObservableObject {
                 fireNode.position = v3(0, 5.6, 0)
                 fireNode.addParticleSystem(fire)
                 root.addChildNode(fireNode)
+                fireSystem = fire
+                fireNodeRef = fireNode
                 let smoke = SCNParticleSystem()
                 smoke.birthRate = 12
                 smoke.particleLifeSpan = 3.2
@@ -1851,6 +1881,11 @@ final class Renderer3D: ObservableObject {
             entities.addChildNode(root)
             landmarkNode = root
             landmarkKey = key
+        }
+        if s.landmark == 1, let fire = fireSystem {
+            // El fuego baja de intensidad mientras los bomberos echan agua.
+            fire.birthRate = 55 * s.landmarkFire
+            fireNodeRef?.isHidden = s.landmarkFire <= 0.02
         }
         landmarkNode?.position = v3(side > 0 ? 15 : -18, 0, wz(s.landmarkY))
     }

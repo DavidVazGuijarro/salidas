@@ -146,6 +146,10 @@ final class GameScene: SKScene {
     private var closedLane: Int?
     private var closeRows = 0
     private var closeTotal = 0
+    /// Filas iniciales de flechas (3 a 5) antes de que empiecen los conos.
+    private var closeArrows = 0
+    private var landmarkFire: CGFloat = 1
+    private var fireDoused = false
     private var lastRowTruck = false
     /// Coche de policía que persigue al jugador todo el rato (solo visual, no choca ni cuenta como tráfico).
     private let chaser = SKSpriteNode(color: .clear, size: CGSize(width: 10, height: 10))
@@ -918,21 +922,22 @@ final class GameScene: SKScene {
             // con un panel de chevrones al inicio, como en las obras de las autopistas españolas.
             let outer: CGFloat = closed == 0 ? -1 : 1
             let done = closeTotal - 1 - closeRows
-            if done == 0 {
-                // Fila de aviso: panel de chevrones y flecha, sin conos todavía.
-                placeHazard(kind: closed == 0 ? .panelR : .panelL, lane: closed, gap: gap, offset: laneW * 0.9)
+            if done < closeArrows {
+                // Zona de aviso: de 3 a 5 filas de flechas por las que se puede pasar, con el panel en la primera.
+                if done == 0 {
+                    placeHazard(kind: closed == 0 ? .panelR : .panelL, lane: closed, gap: gap, offset: laneW * 0.9)
+                }
+                placeHazard(kind: closed == 0 ? .arrowR : .arrowL, lane: closed, gap: gap, offset: -laneW * 0.4)
             } else {
                 // Tres conos sueltos por fila, en línea diagonal y siempre dentro del carril cortado.
-                let steps = max(1, closeTotal - 3)
+                let taperRows = max(1, closeTotal - closeArrows)
+                let t = done - closeArrows
+                let steps = max(1, taperRows - 1)
                 for j in 0..<3 {
-                    let p = min(1, max(0, (CGFloat(done - 1) + CGFloat(j) / 3) / CGFloat(steps)))
+                    let p = min(1, max(0, (CGFloat(t) + CGFloat(j) / 3) / CGFloat(steps)))
                     placeHazard(kind: .cones, lane: closed, gap: gap,
                                 offset: (CGFloat(j) - 1) * gap / 3, dx: outer * laneW * (0.3 - 0.6 * p))
                 }
-            }
-            // Flechas de desvío antes de un carril cerrado, como en las autopistas.
-            if done <= 1 {
-                placeHazard(kind: closed == 0 ? .arrowR : .arrowL, lane: closed, gap: gap, offset: -laneW * 1.7)
             }
         }
         // Y sobre el arcén cuando el carril adicional está a punto de cerrarse.
@@ -1091,7 +1096,8 @@ final class GameScene: SKScene {
             return
         }
         let p = player.position
-        if pv.node.parent == nil || pv.node.position.y - pv.node.size.height / 2 > size.height + 40 {
+        if pv.node.parent == nil || pv.node.position.y - pv.node.size.height / 2 > size.height + 40
+            || (pv.parked && pv.node.position.y < -laneW * 10) {
             pv.node.removeFromParent()
             vehicles.removeAll { $0 === pv }
             engine?.stopSiren()
@@ -1099,6 +1105,43 @@ final class GameScene: SKScene {
             priorityVehicle = nil
             priorityLane = -1
             priorityIn = Double.random(in: 14...24)
+            return
+        }
+        // Los bomberos se salen de la carretera junto al incendio y apagan el fuego con las mangueras.
+        let pp = pv.node.position
+        if pv.service == 2 && !pv.parked && landmark == 1 && !pv.hit
+            && pp.y > p.y + player.size.height && pp.y > landmarkY - laneW * 7 && pp.y < landmarkY - laneW * 2 {
+            let tx = laneX(landmarkSide > 0 ? 5 : -2)
+            let lo = min(pp.x, tx) - laneW * 0.9, hi = max(pp.x, tx) + laneW * 0.9
+            let clear = !vehicles.contains { o in
+                o !== pv && !o.hit && o.node.position.x > lo && o.node.position.x < hi
+                    && abs(o.node.position.y - pp.y) < laneW * 5
+            }
+            if clear {
+                pv.parked = true
+                pv.parkT = 0
+                engine?.stopSiren()
+                emit(.siren(nil))
+                floatText("¡Bomberos en el incendio!", at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
+                          color: SKColor(red: 1, green: 0.55, blue: 0.2, alpha: 1), fontSize: 20)
+            }
+        }
+        if pv.parked {
+            pv.parkT += dt
+            let b = CGFloat(min(1, pv.parkT / 1.2))
+            let tx = laneX(landmarkSide > 0 ? 5 : -2)
+            pv.node.position.x += (tx - pv.node.position.x) * min(1, CGFloat(dt) * 1.4)
+            let ty = landmarkY - laneW * 2.0
+            pv.node.position.y += -rel * b + rel * 1.45 * (1 - b) + (ty - pv.node.position.y) * min(1, CGFloat(dt) * 1.5) * b
+            if pv.parkT > 1.5 && landmarkFire > 0 {
+                landmarkFire = max(0, landmarkFire - CGFloat(dt) / 6)
+            }
+            if landmarkFire <= 0 && !fireDoused {
+                fireDoused = true
+                score += 100
+                floatText("¡Incendio apagado! +100", at: CGPoint(x: p.x, y: p.y + player.size.height * 2),
+                          color: SKColor(red: 0.45, green: 0.85, blue: 1, alpha: 1), fontSize: 20)
+            }
             return
         }
         pv.node.position.y += rel * 1.45
@@ -1156,8 +1199,9 @@ final class GameScene: SKScene {
         if allowed(preferred) { edge = preferred } else if allowed(other) { edge = other } else { return false }
         closedLane = edge
         // La primera fila solo lleva el panel y las flechas; los conos empiezan en la siguiente.
-        closeRows = rows + 1
-        closeTotal = rows + 1
+        closeArrows = 3 + (rows + stage) % 3
+        closeRows = rows + closeArrows
+        closeTotal = rows + closeArrows
         rowsSinceSpecial = 0
         // Los coches que ya iban por ese carril se incorporan al contiguo.
         let into = edge == 0 ? 1 : 2
@@ -1178,7 +1222,7 @@ final class GameScene: SKScene {
         for h in hazards where h.lane == edge && h.node.position.y > py { h.node.removeFromParent() }
         hazards.removeAll { $0.node.parent == nil }
         openExtraLane(Double(rows) * 2.2 + 6, left: edge == 3)
-        emit(.banner("Carril \(edge == 0 ? "izquierdo" : "derecho") cerrado por obras", .info))
+        emit(.banner("Obras: se cierra el carril \(edge == 0 ? "izquierdo" : "derecho")", .info))
         return true
     }
 
@@ -1233,6 +1277,8 @@ final class GameScene: SKScene {
         landmark = service == 2 ? 1 : (service == 0 ? 2 : 3)
         landmarkY = size.height + laneW * 10
         landmarkSide = Bool.random() ? 1 : -1
+        landmarkFire = 1
+        fireDoused = false
         if service == 1 {
             // Un ladrón huye por delante: más lento que el tráfico y cambia de carril sin avisar.
             let ty = size.height + laneW * 2
@@ -2445,9 +2491,10 @@ final class GameScene: SKScene {
     /// Mueve un carril a la izquierda (-1) o a la derecha (+1).
     /// El carril está cortado si hay un corte activo o quedan conos/paneles de obras por delante en él.
     private func laneClosedForPlayer(_ lane: Int) -> Bool {
-        if closedLane == lane { return true }
-        for h in hazards where h.lane == lane && (h.kind == .cones || h.kind == .panelL || h.kind == .panelR) {
-            if h.node.position.y > player.position.y - laneW * 0.8 { return true }
+        // Solo bloquean los conos: las flechas y el panel se pueden pisar.
+        for h in hazards where h.lane == lane && h.kind == .cones {
+            let dy = h.node.position.y - player.position.y
+            if dy > -laneW * 0.8 && dy < laneW * 6 { return true }
         }
         return false
     }
@@ -2554,6 +2601,7 @@ struct Snapshot3D {
         let service: Int
         let variant: Int
         let style: Int
+        let spray: Bool
         /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
         let signal: Int
     }
@@ -2591,6 +2639,7 @@ struct Snapshot3D {
     var landmark = 0
     var landmarkY: CGFloat = 0
     var landmarkSide = 1
+    var landmarkFire: CGFloat = 1
     var cars: [Car] = []
     var coins: [Spot] = []
     var ground: [Spot] = []
@@ -2636,19 +2685,21 @@ extension GameScene {
         s.landmark = landmark
         s.landmarkY = landmarkY
         s.landmarkSide = landmarkSide
+        s.landmarkFire = landmarkFire
         s.cars = vehicles.filter { $0.node.parent != nil }.map { v in
             Snapshot3D.Car(id: ObjectIdentifier(v), x: v.node.position.x, y: v.node.position.y,
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
-                           flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, style: v.style, signal: v.warn > 0 ? v.swerveDir : 0)
+                           flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, style: v.style,
+                                  spray: v.parked && v.parkT > 1 && landmarkFire > 0, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         if chaserOn {
             s.cars.append(Snapshot3D.Car(id: ObjectIdentifier(chaser), x: chaser.position.x, y: chaser.position.y,
                                          w: chaser.size.width, l: chaser.size.height, kind: .car,
                                          body: RGB(0.96, 0.97, 0.98), accent: RGB(0.08, 0.14, 0.45),
                                          alpha: 1, rot: chaser.zRotation, emergency: true, flash: false,
-                                         taxi: false, service: 1, variant: chaserVariant, style: 2, signal: 0))
+                                         taxi: false, service: 1, variant: chaserVariant, style: 2, spray: false, signal: 0))
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,

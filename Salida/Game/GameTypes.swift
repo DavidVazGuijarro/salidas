@@ -99,6 +99,9 @@ final class Vehicle {
     var variant = 0
     /// Carrocería del turismo (0 berlina, 1 compacto, 2 SUV, 3 familiar, 4 deportivo).
     var style = 0
+    /// Bomberos aparcados junto al incendio: han dejado la carretera y echan agua.
+    var parked = false
+    var parkT = 0.0
     /// Taxi (amarillo, con cartel en el techo): protesta más con la bocina.
     var taxi = false
     /// Ladrón que huye de la policía: va más lento que el tráfico y cambia de carril sin avisar.
