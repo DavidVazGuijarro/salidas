@@ -129,12 +129,12 @@ final class Renderer3D: ObservableObject {
         ambientNode.light = ambient
 
         headSpot.type = .spot
-        headSpot.intensity = 2200
+        headSpot.intensity = 3800
         headSpot.color = SKColor(red: 1, green: 0.95, blue: 0.78, alpha: 1)
         headSpot.spotInnerAngle = 25
-        headSpot.spotOuterAngle = 70
+        headSpot.spotOuterAngle = 85
         headSpot.attenuationStartDistance = 4
-        headSpot.attenuationEndDistance = 38
+        headSpot.attenuationEndDistance = 65
 
         let sun = SCNLight()
         sun.type = .directional
@@ -465,13 +465,13 @@ final class Renderer3D: ObservableObject {
         guard weatherNow != .night else { return }
         let cycles = (s.distance / max(1, s.unit)) / 30000
         let phase = 0.5 + 0.5 * sin(cycles * 2 * .pi + .pi / 2)       // 1 mediodía, 0 medianoche
-        let day = max(0, min(1, (phase - 0.12) / 0.55))
+        let day = max(0.22, min(1, (phase - 0.12) / 0.55))
 
         func mix(_ a: RGB, _ b: RGB, _ t: CGFloat) -> RGB {
             let k = Double(max(0, min(1, t)))
             return RGB(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
         }
-        let night = RGB(0.02, 0.03, 0.08)
+        let night = RGB(0.07, 0.09, 0.18)
         let dusk = mix(RGB(0.90, 0.46, 0.28), baseSky, 0.25)
         let sky = day < 0.5 ? mix(night, dusk, day * 2) : mix(dusk, baseSky, (day - 0.5) * 2)
 
@@ -479,9 +479,9 @@ final class Renderer3D: ObservableObject {
         scene.fogColor = sky.sk
         scene.fogStartDistance = baseFogStart * (0.55 + 0.45 * day)
         scene.fogEndDistance = baseFogEnd * (0.65 + 0.35 * day)
-        ambientNode.light?.intensity = baseAmbient * (0.22 + 0.78 * day) * (1 - 0.55 * tunnelAmt)
+        ambientNode.light?.intensity = baseAmbient * (0.5 + 0.5 * day) * (1 - 0.55 * tunnelAmt)
         sunNode.light?.intensity = baseSun * day * (1 - 0.85 * tunnelAmt)
-        headSpot.intensity = (day < 0.4 || weatherNow == .night) ? 2200 : 0
+        headSpot.intensity = (day < 0.45 || weatherNow == .night) ? 3800 : 0
         skyRoot.opacity = day * (1 - tunnelAmt)
     }
 
@@ -519,9 +519,9 @@ final class Renderer3D: ObservableObject {
             fxRoot.addChildNode(node)
             rainNode = node
         case .night:
-            sky = RGB(0.02, 0.03, 0.08)
-            fogStart = 10; fogEnd = 46; ambient = 150; sun = 0
-            headSpot.intensity = 2200
+            sky = RGB(0.07, 0.09, 0.18)
+            fogStart = 18; fogEnd = 70; ambient = 420; sun = 160
+            headSpot.intensity = 3800
         case .fog:
             sky = RGB(0.78, 0.80, 0.83)
             fogStart = 5; fogEnd = 30
@@ -807,12 +807,14 @@ final class Renderer3D: ObservableObject {
             switch kind {
             case 0: key = "pothole"
             case 1: key = "crack"
+            case 7: key = "puddle"
             default: key = "oil"
             }
             plane.materials = [flatMaterial(image: cached(key) {
                 switch kind {
                 case 0: return TextureFactory.potholeImage()
                 case 1: return TextureFactory.crackImage()
+                case 7: return TextureFactory.puddleImage()
                 default: return TextureFactory.oilImage()
                 }
             })]

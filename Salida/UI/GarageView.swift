@@ -72,7 +72,7 @@ private struct CarCard: View {
 
                 VStack(spacing: 5) {
                     StatBar(label: "Agilidad", value: min(1, car.handling / 1.6))
-                    StatBar(label: "Resistencia", value: min(1, Double(car.lives) / 5))
+                    StatBar(label: "Resistencia", value: min(1, Double(car.lives) / 6))
                     StatBar(label: "Combos", value: min(1, car.comboBonus / 1.4))
                 }
 

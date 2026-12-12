@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp, cones, oil, toll, gantry
+    case pothole, crack, ramp, cones, oil, toll, gantry, puddle
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -140,6 +140,10 @@ final class GameScene: SKScene {
     private var shieldOn = false
     private var turboBoost: CGFloat = 0
     private var slipTime = 0.0
+    private var slipPushTime = 0.0
+    private var slipPushDir = 1
+    private var closedLane: Int?
+    private var closeRows = 0
     private var slowmo = 0.0
     private var lastSlowmo = -10.0
     var ghostTrack: [Float] = []
@@ -496,7 +500,7 @@ final class GameScene: SKScene {
         case .clear:
             break
         case .night:
-            let dark = SKSpriteNode(color: SKColor(red: 0.01, green: 0.02, blue: 0.08, alpha: 0.66), size: size)
+            let dark = SKSpriteNode(color: SKColor(red: 0.01, green: 0.02, blue: 0.08, alpha: 0.38), size: size)
             dark.anchorPoint = .zero
             node.addChild(dark)
             let glow = texture("glow") { TextureFactory.glowImage() }
@@ -550,6 +554,8 @@ final class GameScene: SKScene {
         rowThreshold = 0
         rowGrace = 1.0
         worksRows = 0
+        closedLane = nil
+        closeRows = 0
         tunnelAnnounced = false
         bossDue = (s + 1) % 5 == 0
         prevFree = [0, 1, 2, 3]
@@ -789,10 +795,18 @@ final class GameScene: SKScene {
         if roll > 0.30 { blockedCount = 2 }
         if maxBlocked >= 3 && roll > 0.75 { blockedCount = 3 }
 
-        var order = [0, 1, 2, 3]
+        if closeRows > 0 {
+            closeRows -= 1
+            if closeRows == 0 {
+                closedLane = nil
+                emit(.banner("Carril reabierto", .good))
+            }
+        }
+        var order = [0, 1, 2, 3].filter { $0 != closedLane }
         order.shuffle(using: &rng)
+        blockedCount = min(blockedCount, order.count - 1)
         var blocked = Set(order.prefix(blockedCount))
-        var free = Set([0, 1, 2, 3]).subtracting(blocked)
+        var free = Set(order).subtracting(blocked)
 
         let reachable = free.contains { lane in prevFree.contains { abs($0 - lane) <= 1 } }
         if !reachable {
@@ -831,6 +845,7 @@ final class GameScene: SKScene {
             let y = size.height + sz.height / 2 + 20 * unit + jitter
             addVehicle(kind: kind, lane: lane, y: y)
         }
+        if let closed = closedLane { placeHazard(kind: .cones, lane: closed, gap: gap) }
         let coinLane = spawnCoins(in: free, baseY: size.height + laneW * 1.4 + 20 * unit)
 
         var hazardLane: Int?
@@ -848,9 +863,11 @@ final class GameScene: SKScene {
         let pKind = Double.random(in: 0..<1, using: &rng)
         let pRepair = Double.random(in: 0..<1, using: &rng)
         let lost = max(0, maxLives - lives)
-        if rowsSincePower >= (lost > 0 ? 4 : 7) && pRoll < (lost > 0 ? 0.32 : 0.22) {
+        let needRows = lost >= 2 ? 2 : (lost > 0 ? 4 : 7)
+        let chance = lost >= 2 ? 0.6 : (lost > 0 ? 0.32 : 0.22)
+        if rowsSincePower >= needRows && pRoll < chance {
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
-            let wantsRepair = lost > 0 && pRepair < (lost >= 2 ? 0.7 : 0.45)
+            let wantsRepair = lost > 0 && pRepair < (lost >= 2 ? 0.92 : 0.45)
             if spawnPickup(lanes: lanes, baseY: size.height + laneW * 1.4 + 20 * unit,
                            laneRoll: pLane, kindRoll: pKind, repair: wantsRepair) {
                 rowsSincePower = 0
@@ -878,6 +895,13 @@ final class GameScene: SKScene {
                 }
             }
         } else if rowsSinceSpecial >= 5 {
+            if sRoll >= 0.28 && sRoll < 0.34 && level >= 1 && closedLane == nil {
+                let edge = sLane < 0.5 ? 0 : 3
+                closedLane = edge
+                closeRows = 6
+                rowsSinceSpecial = 0
+                emit(.banner("Carril cerrado por obras", .info))
+            }
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
             if sRoll < 0.10 && level >= 1 && hazardLane == nil && !bossPlaced {
                 placeHazard(kind: .gantry, lane: 2, gap: gap)
@@ -1380,6 +1404,15 @@ final class GameScene: SKScene {
         startJump(big: false)
     }
 
+    /// Aceite o agua: el coche pierde agarre y, además, el derrape lo saca de su carril.
+    private func skid(_ time: Double) {
+        slipTime = time
+        slipPushTime = 0.5
+        slipPushDir = Bool.random() ? 1 : -1
+        if targetLane <= 0 { slipPushDir = 1 }
+        if targetLane >= 3 { slipPushDir = -1 }
+    }
+
     /// Agacharse: se pasa bajo los pórticos bajos durante un instante.
     func requestDuck() {
         guard running, !finished, !dying, !isPaused, !airborne, duckTime <= 0, duckCooldown <= 0 else { return }
@@ -1490,8 +1523,10 @@ final class GameScene: SKScene {
             kind = .crack
         } else if roll < 0.74 {
             kind = .cones
-        } else {
+        } else if roll < 0.88 {
             kind = .oil
+        } else {
+            kind = .puddle
         }
         let lane = lanes[Int.random(in: 0..<lanes.count, using: &rng)]
         placeHazard(kind: kind, lane: lane, gap: gap)
@@ -1518,6 +1553,9 @@ final class GameScene: SKScene {
         case .oil:
             sz = CGSize(width: laneW * 0.92, height: laneW * 0.68)
             tex = texture("oil") { TextureFactory.oilImage() }
+        case .puddle:
+            sz = CGSize(width: laneW * 0.95, height: laneW * 0.72)
+            tex = texture("puddle") { TextureFactory.puddleImage() }
         case .toll:
             sz = CGSize(width: laneW * 0.92, height: laneW * 0.69)
             tex = texture("toll") { TextureFactory.tollImage() }
@@ -1608,12 +1646,21 @@ final class GameScene: SKScene {
             floatText("Peaje +8 monedas", at: at, color: SKColor(red: 1, green: 0.85, blue: 0.2, alpha: 1), fontSize: 20)
         case .gantry:
             break
+        case .puddle:
+            if car.ability == .heavy {
+                floatText("¡Arrasado!", at: at, color: SKColor(red: 0.5, green: 0.8, blue: 1, alpha: 1), fontSize: 18)
+                return
+            }
+            skid(1.1)
+            shake(0.3)
+            engine?.play(.thud)
+            floatText("¡Aquaplaning!", at: at, color: SKColor(red: 0.5, green: 0.8, blue: 1, alpha: 1), fontSize: 20)
         case .oil:
             if car.ability == .heavy {
                 floatText("¡Arrasado!", at: at, color: SKColor(red: 0.7, green: 0.55, blue: 0.95, alpha: 1), fontSize: 18)
                 return
             }
-            slipTime = 1.4
+            skid(1.4)
             shake(0.3)
             haptic(heavy: false)
             engine?.play(.thud)
@@ -1703,6 +1750,17 @@ final class GameScene: SKScene {
     private func tickPowers(_ dt: Double) {
         let hadTurbo = turboTime > 0
         slipTime = max(0, slipTime - dt)
+        if slipPushTime > 0 {
+            slipPushTime -= dt
+            if slipPushTime <= 0 {
+                let next = targetLane + slipPushDir
+                if next >= 0 && next <= (exitOpen ? 4 : 3) {
+                    targetLane = next
+                    floatText("¡Derrape!", at: CGPoint(x: player.position.x, y: player.position.y + player.size.height),
+                              color: SKColor(red: 1, green: 0.8, blue: 0.4, alpha: 1), fontSize: 20)
+                }
+            }
+        }
         duckTime = max(0, duckTime - dt)
         duckCooldown = max(0, duckCooldown - dt)
         tollSlow = max(0, tollSlow - dt)
@@ -2108,6 +2166,7 @@ extension GameScene {
             case .oil: kind = 4
             case .toll: kind = 5
             case .gantry: kind = 6
+            case .puddle: kind = 7
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)

@@ -487,6 +487,19 @@ enum TextureFactory {
         }
     }
 
+    static func puddleImage() -> CGImage? {
+        render(size: CGSize(width: 64, height: 48)) { ctx in
+            ctx.setFillColor(CGColor(red: 0.20, green: 0.38, blue: 0.55, alpha: 0.78))
+            ctx.addPath(blobPath(center: CGPoint(x: 32, y: 24), rx: 29, ry: 20, seed: 1.7, amp: 0.14))
+            ctx.fillPath()
+            ctx.setFillColor(CGColor(red: 0.42, green: 0.65, blue: 0.85, alpha: 0.5))
+            ctx.addPath(blobPath(center: CGPoint(x: 28, y: 27), rx: 18, ry: 10, seed: 3.1, amp: 0.15))
+            ctx.fillPath()
+            ctx.setFillColor(CGColor(gray: 1, alpha: 0.35))
+            ctx.fillEllipse(in: CGRect(x: 16, y: 30, width: 14, height: 4))
+        }
+    }
+
     static func conesImage() -> CGImage? {
         render(size: CGSize(width: 64, height: 40)) { ctx in
             let spots = [CGPoint(x: 14, y: 20), CGPoint(x: 32, y: 20), CGPoint(x: 50, y: 20)]
