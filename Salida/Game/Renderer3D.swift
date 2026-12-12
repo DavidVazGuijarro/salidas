@@ -972,6 +972,24 @@ final class Renderer3D: ObservableObject {
                 n.eulerAngles = v3(0, side > 0 ? .pi / 2 : -.pi / 2, 0)
                 root.addChildNode(n)
             }
+            // Trasera: es la cara que más se ve desde la cámara
+            let rw: CGFloat, rh: CGFloat, ry: CGFloat, rz: CGFloat
+            switch kind {
+            case .car: rw = w * 0.84; rh = 0.30; ry = 0.74; rz = l / 2 + 0.015
+            case .van: rw = w * 0.90; rh = 1.45; ry = 1.30; rz = l / 2 + 0.015
+            default: rw = w * 0.92; rh = 1.80; ry = 1.90; rz = l * 0.5 + 0.015
+            }
+            let rimg = cached("svcr\(service)-\(kind.rawValue)") {
+                TextureFactory.serviceRearImage(service: service, aspect: rw / rh)
+            }
+            let rm = SCNMaterial()
+            rm.lightingModel = .lambert
+            rm.diffuse.contents = rimg
+            let rplane = SCNPlane(width: rw, height: rh)
+            rplane.materials = [rm]
+            let rnode = SCNNode(geometry: rplane)
+            rnode.position = v3(0, ry, rz)
+            root.addChildNode(rnode)
         }
 
         // Taxi: cartel luminoso sobre el techo

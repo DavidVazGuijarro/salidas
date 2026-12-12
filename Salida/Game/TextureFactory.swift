@@ -612,7 +612,14 @@ enum TextureFactory {
                 ctx.fillEllipse(in: d)
                 drawFitText(ctx, "112", center: CGPoint(x: d.midX, y: d.midY), maxWidth: d.width * 0.8,
                             maxSize: d.height * 0.4, color: white)
-                checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.02, h: H * 0.07, cell: W * 0.04,
+                drawFitText(ctx, "emergències mèdiques", center: CGPoint(x: W * 0.52, y: H * 0.40), maxWidth: W * 0.34,
+                            maxSize: H * 0.05, color: CGColor(gray: 0.1, alpha: 1))
+                drawFitText(ctx, "Generalitat de Catalunya", center: CGPoint(x: W * 0.28, y: H * 0.30), maxWidth: W * 0.30,
+                            maxSize: H * 0.04, color: CGColor(gray: 0.1, alpha: 1))
+                // Faldón oscuro y banda de cuadros rojos y amarillos
+                ctx.setFillColor(CGColor(gray: 0.10, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: W, height: H * 0.09))
+                checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.09, h: H * 0.06, cell: W * 0.04,
                             slant: H * 0.03, a: red, b: yellow)
             default:
                 // Bomberos: persiana gris, triángulo amarillo 112, texto blanco y banda blanca y roja
@@ -636,10 +643,47 @@ enum TextureFactory {
                             maxSize: H * 0.1, color: CGColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
                 drawFitText(ctx, "bombers", center: CGPoint(x: W * 0.21, y: H * 0.38), maxWidth: W * 0.28,
                             maxSize: H * 0.1, color: white)
+                drawFitText(ctx, "de la Generalitat", center: CGPoint(x: W * 0.21, y: H * 0.29), maxWidth: W * 0.28,
+                            maxSize: H * 0.05, color: white)
                 checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.10, h: H * 0.08, cell: W * 0.035,
                             slant: 0, a: white, b: red)
                 checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.90, h: H * 0.05, cell: W * 0.05,
                             slant: H * 0.03, a: yellow, b: red)
+            }
+        }
+    }
+
+    /// Rotulación trasera (la cara que más se ve desde la cámara): chevrones y siglas.
+    static func serviceRearImage(service: Int, aspect: CGFloat) -> CGImage? {
+        let W: CGFloat = 256
+        let H = max(48, W / max(0.3, aspect))
+        return render(size: CGSize(width: W, height: H), scale: 2) { ctx in
+            let red = CGColor(red: 0.82, green: 0.10, blue: 0.12, alpha: 1)
+            let white = CGColor(gray: 0.97, alpha: 1)
+            let blue = CGColor(red: 0.07, green: 0.16, blue: 0.52, alpha: 1)
+            let yellow = CGColor(red: 0.98, green: 0.80, blue: 0.10, alpha: 1)
+            func chevrons(y: CGFloat, h: CGFloat, a: CGColor, b: CGColor) {
+                let cell = W * 0.09
+                let half = W / 2
+                checkerBand(ctx, x0: 0, x1: half, y: y, h: h, cell: cell, slant: h * 0.6, a: a, b: b)
+                checkerBand(ctx, x0: half, x1: W, y: y, h: h, cell: cell, slant: -h * 0.6, a: b, b: a)
+            }
+            switch service {
+            case 0:
+                chevrons(y: H * 0.05, h: H * 0.34, a: red, b: yellow)
+                drawFitText(ctx, "SEM", center: CGPoint(x: W * 0.30, y: H * 0.72), maxWidth: W * 0.30,
+                            maxSize: H * 0.2, color: blue)
+                drawFitText(ctx, "112", center: CGPoint(x: W * 0.72, y: H * 0.72), maxWidth: W * 0.24,
+                            maxSize: H * 0.2, color: blue)
+            case 1:
+                chevrons(y: H * 0.12, h: H * 0.36, a: red, b: white)
+                drawFitText(ctx, "POLICIA", center: CGPoint(x: W * 0.5, y: H * 0.78), maxWidth: W * 0.7,
+                            maxSize: H * 0.26, color: blue)
+            default:
+                chevrons(y: H * 0.06, h: H * 0.20, a: red, b: white)
+                drawFitText(ctx, "bombers", center: CGPoint(x: W * 0.5, y: H * 0.62), maxWidth: W * 0.5,
+                            maxSize: H * 0.12, color: white)
+                chevrons(y: H * 0.88, h: H * 0.09, a: yellow, b: red)
             }
         }
     }
