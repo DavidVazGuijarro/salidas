@@ -487,6 +487,29 @@ enum TextureFactory {
         }
     }
 
+    /// Flecha blanca de desvío en diagonal, como las que cierran un carril en las autopistas.
+    static func arrowImage(left: Bool) -> CGImage? {
+        render(size: CGSize(width: 64, height: 96)) { ctx in
+            if !left {
+                ctx.translateBy(x: 64, y: 0)
+                ctx.scaleBy(x: -1, y: 1)
+            }
+            let white = CGColor(gray: 0.96, alpha: 0.95)
+            ctx.setStrokeColor(white)
+            ctx.setLineWidth(11)
+            ctx.setLineCap(.butt)
+            ctx.move(to: CGPoint(x: 47, y: 4))
+            ctx.addLine(to: CGPoint(x: 30, y: 64))
+            ctx.strokePath()
+            ctx.setFillColor(white)
+            ctx.move(to: CGPoint(x: 21, y: 92))
+            ctx.addLine(to: CGPoint(x: 44, y: 68))
+            ctx.addLine(to: CGPoint(x: 15, y: 59))
+            ctx.closePath()
+            ctx.fillPath()
+        }
+    }
+
     static func puddleImage() -> CGImage? {
         render(size: CGSize(width: 64, height: 48)) { ctx in
             ctx.setFillColor(CGColor(red: 0.20, green: 0.38, blue: 0.55, alpha: 0.78))

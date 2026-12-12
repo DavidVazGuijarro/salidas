@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp, cones, oil, toll, gantry, puddle
+    case pothole, crack, ramp, cones, oil, toll, gantry, puddle, arrowL, arrowR
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -878,6 +878,14 @@ final class GameScene: SKScene {
             addVehicle(kind: kind, lane: lane, y: y)
         }
         if let closed = closedLane { placeHazard(kind: .cones, lane: closed, gap: gap) }
+        // Flechas de desvío antes de un carril cerrado, como en las autopistas.
+        if let closed = closedLane, closeRows >= 4 {
+            placeHazard(kind: closed == 0 ? .arrowR : .arrowL, lane: closed, gap: gap, offset: -laneW * 1.7)
+        }
+        // Y sobre el arcén cuando el carril adicional está a punto de cerrarse.
+        if extraTime > 0 && extraTime <= 9 {
+            placeHazard(kind: .arrowL, lane: 4, gap: gap, offset: -laneW * 1.0)
+        }
         let coinLane = spawnCoins(in: free, baseY: size.height + laneW * 1.4 + 20 * unit)
 
         var hazardLane: Int?
@@ -1732,7 +1740,7 @@ final class GameScene: SKScene {
     }
 
     /// Crea el obstáculo de suelo a mitad de camino entre dos filas.
-    private func placeHazard(kind: HazardKind, lane: Int, gap: CGFloat) {
+    private func placeHazard(kind: HazardKind, lane: Int, gap: CGFloat, offset: CGFloat = 0) {
         let sz: CGSize
         let tex: SKTexture
         switch kind {
@@ -1757,13 +1765,17 @@ final class GameScene: SKScene {
         case .toll:
             sz = CGSize(width: laneW * 0.92, height: laneW * 0.69)
             tex = texture("toll") { TextureFactory.tollImage() }
+        case .arrowL, .arrowR:
+            sz = CGSize(width: laneW * 0.62, height: laneW * 0.93)
+            let left = kind == .arrowL
+            tex = texture(left ? "arrowL" : "arrowR") { TextureFactory.arrowImage(left: left) }
         case .gantry:
             sz = CGSize(width: laneW * 4, height: laneW * 0.62)
             tex = texture("gantry") { TextureFactory.gantryImage() }
         }
         let node = SKSpriteNode(texture: tex, size: sz)
         let x = kind == .gantry ? roadLeft + laneW * 2 : laneX(lane)
-        node.position = CGPoint(x: x, y: size.height + 20 * unit + gap * 0.5 + sz.height / 2)
+        node.position = CGPoint(x: x, y: size.height + 20 * unit + gap * 0.5 + sz.height / 2 + offset)
         node.zPosition = 0.2
         vehiclesNode.addChild(node)
         hazards.append(Hazard(node: node, kind: kind, lane: lane))
@@ -1793,6 +1805,8 @@ final class GameScene: SKScene {
     }
 
     private func hit(_ h: Hazard) {
+        // Las flechas del suelo solo señalizan.
+        if h.kind == .arrowL || h.kind == .arrowR { return }
         let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
         // Las vallas y conos de obras no se saltan: son un carril cerrado de verdad.
         if airborne && h.kind != .cones {
@@ -1823,7 +1837,7 @@ final class GameScene: SKScene {
             engine?.play(.coin)
             haptic(heavy: false)
             floatText("Peaje +8 monedas", at: at, color: SKColor(red: 1, green: 0.85, blue: 0.2, alpha: 1), fontSize: 20)
-        case .gantry:
+        case .gantry, .arrowL, .arrowR:
             break
         case .puddle:
             if car.ability == .heavy {
@@ -2357,6 +2371,8 @@ extension GameScene {
             case .toll: kind = 5
             case .gantry: kind = 6
             case .puddle: kind = 7
+            case .arrowL: kind = 8
+            case .arrowR: kind = 9
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)

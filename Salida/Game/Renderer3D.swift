@@ -865,6 +865,8 @@ final class Renderer3D: ObservableObject {
             case 0: key = "pothole"
             case 1: key = "crack"
             case 7: key = "puddle"
+            case 8: key = "arrowL"
+            case 9: key = "arrowR"
             default: key = "oil"
             }
             plane.materials = [flatMaterial(image: cached(key) {
@@ -872,6 +874,8 @@ final class Renderer3D: ObservableObject {
                 case 0: return TextureFactory.potholeImage()
                 case 1: return TextureFactory.crackImage()
                 case 7: return TextureFactory.puddleImage()
+                case 8: return TextureFactory.arrowImage(left: true)
+                case 9: return TextureFactory.arrowImage(left: false)
                 default: return TextureFactory.oilImage()
                 }
             })]
