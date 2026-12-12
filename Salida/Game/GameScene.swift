@@ -962,14 +962,14 @@ final class GameScene: SKScene {
                 }
             }
         } else if rowsSinceSpecial >= 5 {
-            if sRoll >= 0.28 && sRoll < 0.34 && level >= 1 && closedLane == nil && exitNode == nil {
+            if sRoll >= 0.28 && sRoll < 0.34 && level >= 1 && rowsSinceSpecial >= 12 && closedLane == nil && exitNode == nil {
                 startClosure(preferred: sLane < 0.5 ? 0 : 3, rows: 6)
             }
             let lanes = free.sorted().filter { $0 != coinLane && $0 != hazardLane }
             if sRoll >= 0.10 && sRoll < 0.20 && !lanes.isEmpty {
                 placeHazard(kind: .toll, lane: lanes[min(lanes.count - 1, Int(sLane * Double(lanes.count)))], gap: gap)
                 rowsSinceSpecial = 0
-            } else if sRoll >= 0.20 && sRoll < 0.28 && level >= 2 && closedLane == nil && exitNode == nil {
+            } else if sRoll >= 0.20 && sRoll < 0.28 && level >= 2 && rowsSinceSpecial >= 12 && closedLane == nil && exitNode == nil {
                 startClosure(preferred: sLane < 0.5 ? 0 : 3, rows: 4)
             } else if sRoll >= 0.40 && sRoll < 0.46 && level >= 1 && extraR <= 0 && extraL <= 0 {
                 openExtraLane(12, left: sLane < 0.5)
@@ -1051,10 +1051,11 @@ final class GameScene: SKScene {
             }
         }
         guard let pv = priorityVehicle else {
-            guard stage >= 1, exitNode == nil, closedLane == nil, launch > 0.9, !dying, !airborne,
+            guard stage >= 1, exitNode == nil, launch > 0.9, !dying, !airborne,
                   stageTime > 4, stageTime < stageDuration - 9 else { return }
+            // La cuenta atrás sigue aunque haya un corte; el vehículo solo sale con la vía despejada.
             priorityIn -= dt
-            if priorityIn <= 0 { spawnPriority() }
+            if priorityIn <= 0 && closedLane == nil { spawnPriority() }
             return
         }
         let p = player.position
