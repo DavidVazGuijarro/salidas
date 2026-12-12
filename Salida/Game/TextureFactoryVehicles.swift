@@ -191,3 +191,92 @@ extension TextureFactory {
         }
     }
 }
+
+// MARK: - Motos de los Mossos, chaleco del agente y línea de obras
+
+extension TextureFactory {
+
+    private static func mFit(_ ctx: CGContext, _ text: String, center: CGPoint, maxWidth: CGFloat, maxSize: CGFloat, color: CGColor) {
+        func line(_ size: CGFloat) -> CTLine {
+            let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+            let attrs: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color]
+            let str = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+            return CTLineCreateWithAttributedString(str)
+        }
+        var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+        let w100 = CGFloat(CTLineGetTypographicBounds(line(100), &asc, &desc, &lead))
+        let size = min(maxSize, 100 * maxWidth / max(1, w100))
+        let l = line(size)
+        let w = CGFloat(CTLineGetTypographicBounds(l, &asc, &desc, &lead))
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: center.x - w / 2, y: center.y - (asc - desc) / 2)
+        CTLineDraw(l, ctx)
+    }
+
+    private static func mChecker(_ ctx: CGContext, x0: CGFloat, x1: CGFloat, y: CGFloat, h: CGFloat, cell: CGFloat) {
+        var x = x0
+        var i = 0
+        while x < x1 {
+            let xr = min(x1, x + cell)
+            ctx.setFillColor(i % 2 == 0 ? CGColor(red: 0.82, green: 0.10, blue: 0.12, alpha: 1) : CGColor(gray: 0.97, alpha: 1))
+            ctx.fill(CGRect(x: x, y: y, width: xr - x, height: h))
+            x += cell
+            i += 1
+        }
+    }
+
+    /// Costado de la moto de los Mossos (fondo transparente): "policia", distintivo 112 y "mossos d'esquadra".
+    /// Variante 4: moto amarilla de Trànsit; variante 5: moto blanca de Seguretat Ciutadana.
+    static func motoSideImage(variant: Int, aspect: CGFloat) -> CGImage? {
+        let W: CGFloat = 512
+        let H = max(64, W / max(0.3, aspect))
+        return render(size: CGSize(width: W, height: H), scale: 2) { ctx in
+            let blue = CGColor(red: 0.07, green: 0.16, blue: 0.52, alpha: 1)
+            let white = CGColor(gray: 0.97, alpha: 1)
+            // Carenado delantero: "policia" y distintivo
+            mFit(ctx, "policia", center: CGPoint(x: W * 0.20, y: H * 0.68), maxWidth: W * 0.30, maxSize: H * 0.24, color: blue)
+            let rd = CGRect(x: W * 0.05, y: H * 0.20, width: H * 0.22, height: H * 0.22)
+            ctx.setFillColor(white)
+            ctx.fillEllipse(in: rd)
+            ctx.setStrokeColor(blue)
+            ctx.setLineWidth(H * 0.015)
+            ctx.strokeEllipse(in: rd)
+            mFit(ctx, "112", center: CGPoint(x: rd.midX, y: rd.midY), maxWidth: rd.width * 0.7, maxSize: rd.height * 0.4,
+                 color: CGColor(gray: 0.1, alpha: 1))
+            mChecker(ctx, x0: W * 0.02, x1: W * 0.36, y: H * 0.02, h: H * 0.10, cell: W * 0.025)
+            // Panel lateral bajo el asiento: "mossos d'esquadra" en dos líneas
+            mFit(ctx, "mossos", center: CGPoint(x: W * 0.72, y: H * 0.56), maxWidth: W * 0.34, maxSize: H * 0.22, color: blue)
+            mFit(ctx, "d'esquadra", center: CGPoint(x: W * 0.72, y: H * 0.32), maxWidth: W * 0.40, maxSize: H * 0.20, color: blue)
+            if variant == 4 {
+                // Trànsit: franja azul bajo el panel
+                ctx.setFillColor(blue)
+                ctx.fill(CGRect(x: W * 0.46, y: H * 0.08, width: W * 0.50, height: H * 0.07))
+            }
+        }
+    }
+
+    /// Espalda del chaleco del agente: azul marino con hombreras rojas, "POLICIA" y "mossos d'esquadra".
+    static func motoVestImage() -> CGImage? {
+        render(size: CGSize(width: 256, height: 232), scale: 2) { ctx in
+            let navy = CGColor(red: 0.07, green: 0.10, blue: 0.22, alpha: 1)
+            let red = CGColor(red: 0.82, green: 0.10, blue: 0.12, alpha: 1)
+            ctx.setFillColor(navy)
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 8, y: 4, width: 240, height: 224), cornerWidth: 26, cornerHeight: 26, transform: nil))
+            ctx.fillPath()
+            ctx.setFillColor(red)
+            ctx.fill(CGRect(x: 26, y: 190, width: 54, height: 36))
+            ctx.fill(CGRect(x: 176, y: 190, width: 54, height: 36))
+            mFit(ctx, "POLICIA", center: CGPoint(x: 128, y: 138), maxWidth: 190, maxSize: 52, color: CGColor(gray: 0.97, alpha: 1))
+            mFit(ctx, "mossos d'esquadra", center: CGPoint(x: 128, y: 98), maxWidth: 190, maxSize: 24, color: CGColor(gray: 0.97, alpha: 1))
+            mChecker(ctx, x0: 54, x1: 202, y: 66, h: 12, cell: 12)
+        }
+    }
+
+    /// Línea continua amarilla provisional de las obras.
+    static func workLineImage() -> CGImage? {
+        render(size: CGSize(width: 8, height: 32), scale: 1) { ctx in
+            ctx.setFillColor(CGColor(red: 0.98, green: 0.80, blue: 0.10, alpha: 0.96))
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 32))
+        }
+    }
+}

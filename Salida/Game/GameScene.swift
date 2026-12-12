@@ -28,7 +28,7 @@ private final class Pickup {
 }
 
 private enum HazardKind {
-    case pothole, crack, ramp, cones, oil, toll, gantry, puddle, arrowL, arrowR, panelL, panelR
+    case pothole, crack, ramp, cones, oil, toll, gantry, puddle, arrowL, arrowR, panelL, panelR, workLine
 }
 
 /// Obstáculo pegado al asfalto (se mueve con el suelo, no con el tráfico).
@@ -922,6 +922,8 @@ final class GameScene: SKScene {
             // con un panel de chevrones al inicio, como en las obras de las autopistas españolas.
             let outer: CGFloat = closed == 0 ? -1 : 1
             let done = closeTotal - 1 - closeRows
+            // Línea continua amarilla provisional entre el carril cortado y el contiguo.
+            placeHazard(kind: .workLine, lane: closed, gap: gap, offset: -gap / 2, dx: -outer * laneW / 2)
             if done < closeArrows {
                 // Zona de aviso: de 3 a 5 filas de flechas por las que se puede pasar, con el panel en la primera.
                 if done == 0 {
@@ -1229,8 +1231,8 @@ final class GameScene: SKScene {
     private func spawnPriority() {
         let service = Int.random(in: 0..<3)
         // Mossos: patrulla SUV (Seguretat Ciutadana), SUV de Trànsit, furgón blanco, furgón azul y moto.
-        let variant = service == 1 ? Int.random(in: 0..<5) : 0
-        let policeKinds: [VehicleKind] = [.car, .car, .van, .van, .bike]
+        let variant = service == 1 ? Int.random(in: 0..<6) : 0
+        let policeKinds: [VehicleKind] = [.car, .car, .van, .van, .bike, .bike]
         let kind: VehicleKind = service == 0 ? .van : (service == 1 ? policeKinds[variant] : .truck)
         // Ambulancia amarillo-verdosa con franjas verdes, coche patrulla blanco y azul, camión de bomberos rojo.
         var bodies = [RGB(0.84, 0.94, 0.20), RGB(0.96, 0.97, 0.98), RGB(0.78, 0.08, 0.09)]
@@ -2092,6 +2094,9 @@ final class GameScene: SKScene {
         case .panelL, .panelR:
             sz = CGSize(width: laneW * 0.9, height: laneW * 0.3)
             tex = texture("cones") { TextureFactory.conesImage() }
+        case .workLine:
+            sz = CGSize(width: laneW * 0.10, height: gap)
+            tex = texture("workline") { TextureFactory.workLineImage() }
         case .gantry:
             sz = CGSize(width: laneW * 4, height: laneW * 0.62)
             tex = texture("gantry") { TextureFactory.gantryImage() }
@@ -2131,7 +2136,7 @@ final class GameScene: SKScene {
 
     private func hit(_ h: Hazard) {
         // Las flechas del suelo solo señalizan.
-        if h.kind == .arrowL || h.kind == .arrowR || h.kind == .panelL || h.kind == .panelR { return }
+        if h.kind == .arrowL || h.kind == .arrowR || h.kind == .panelL || h.kind == .panelR || h.kind == .workLine { return }
         let at = CGPoint(x: player.position.x, y: player.position.y + player.size.height)
         // Las vallas y conos de obras no se saltan: son un carril cerrado de verdad.
         if airborne && h.kind != .cones {
@@ -2162,7 +2167,7 @@ final class GameScene: SKScene {
             engine?.play(.coin)
             haptic(heavy: false)
             floatText("Peaje +8 monedas", at: at, color: SKColor(red: 1, green: 0.85, blue: 0.2, alpha: 1), fontSize: 20)
-        case .gantry, .arrowL, .arrowR, .panelL, .panelR:
+        case .gantry, .arrowL, .arrowR, .panelL, .panelR, .workLine:
             break
         case .puddle:
             if car.ability == .heavy {
@@ -2602,6 +2607,7 @@ struct Snapshot3D {
         let variant: Int
         let style: Int
         let spray: Bool
+        let crew: Bool
         /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
         let signal: Int
     }
@@ -2692,14 +2698,14 @@ extension GameScene {
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
                            flash: v.warn > 0, taxi: v.taxi, service: v.service, variant: v.variant, style: v.style,
-                                  spray: v.parked && v.parkT > 1 && landmarkFire > 0, signal: v.warn > 0 ? v.swerveDir : 0)
+                                  spray: v.parked && v.parkT > 1 && landmarkFire > 0, crew: v.parked && v.parkT > 0.8, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         if chaserOn {
             s.cars.append(Snapshot3D.Car(id: ObjectIdentifier(chaser), x: chaser.position.x, y: chaser.position.y,
                                          w: chaser.size.width, l: chaser.size.height, kind: .car,
                                          body: RGB(0.96, 0.97, 0.98), accent: RGB(0.08, 0.14, 0.45),
                                          alpha: 1, rot: chaser.zRotation, emergency: true, flash: false,
-                                         taxi: false, service: 1, variant: chaserVariant, style: 2, spray: false, signal: 0))
+                                         taxi: false, service: 1, variant: chaserVariant, style: 2, spray: false, crew: false, signal: 0))
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,
@@ -2731,6 +2737,7 @@ extension GameScene {
             case .arrowR: kind = 9
             case .panelR: kind = 10
             case .panelL: kind = 11
+            case .workLine: kind = 12
             }
             return Snapshot3D.Spot(id: ObjectIdentifier(h), x: h.node.position.x, y: h.node.position.y,
                                    w: h.node.size.width, h: h.node.size.height, kind: kind)

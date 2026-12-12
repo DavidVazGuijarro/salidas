@@ -930,12 +930,12 @@ final class Renderer3D: ObservableObject {
             box(w * 0.9, 0.5, 0.06, 0, warning, y: 1.1, z: l / 2 + 0.04)
             wheelZs = [-l * 0.43, -l * 0.06, l * 0.12, l * 0.30, l * 0.42]
         case .bike:
-            let suit = mat(SKColor(white: 0.14, alpha: 1), shiny: 0.4)
+            let suit = mat(service == 1 ? SKColor(red: 0.07, green: 0.10, blue: 0.22, alpha: 1) : SKColor(white: 0.14, alpha: 1), shiny: 0.4)
             box(w * 0.5, 0.5, l * 0.80, 0.18, bodyMat, y: 0.75)
             box(w * 0.5, 0.34, l * 0.20, 0.12, accentMat, y: 1.05, z: -l * 0.08)
             box(w * 0.95, 0.75, l * 0.24, 0.2, suit, y: 1.5, z: l * 0.12)
             let helmet = SCNNode(geometry: SCNSphere(radius: 0.3))
-            helmet.geometry?.materials = [mat(body.shade(1.3).sk, shiny: 0.9)]
+            helmet.geometry?.materials = [mat(service == 1 ? SKColor(white: 0.97, alpha: 1) : body.shade(1.3).sk, shiny: 0.9)]
             helmet.position = v3(0, 2.15, l * 0.06)
             root.addChildNode(helmet)
             box(w * 1.15, 0.08, 0.1, 0.03, wheelMat, y: 1.3, z: -l * 0.30)
@@ -946,7 +946,38 @@ final class Renderer3D: ObservableObject {
                 for sx in [-1.0, 1.0] as [CGFloat] {
                     box(0.3, 0.55, l * 0.26, 0.05, caseMat, y: 1.05, z: l * 0.34, x: sx * w * 0.5)
                 }
+                // Baúl trasero blanco con piloto rojo, como las motos de los Mossos
+                box(w * 0.55, 0.34, l * 0.20, 0.06, caseMat, y: 1.0, z: l * 0.40)
+                let tailRed = SKColor(red: 0.9, green: 0.1, blue: 0.1, alpha: 1)
+                box(w * 0.40, 0.12, 0.04, 0.02, mat(tailRed, shiny: 0.5, emission: tailRed), y: 1.0, z: l * 0.505)
+                // Casco blanco con banda roja y visera oscura
+                let band = SCNNode(geometry: SCNTorus(ringRadius: 0.30, pipeRadius: 0.035))
+                band.geometry?.materials = [mat(SKColor(red: 0.82, green: 0.10, blue: 0.12, alpha: 1), shiny: 0.4)]
+                band.position = v3(0, 2.2, l * 0.06)
+                root.addChildNode(band)
+                box(0.34, 0.12, 0.14, 0.04, mat(SKColor(white: 0.05, alpha: 1), shiny: 0.9), y: 2.1, z: l * 0.06 - 0.26)
+                // Rotulación: costados de la moto y espalda del agente
+                let msw = l * 0.62, msh: CGFloat = 0.5
+                let msm = SCNMaterial()
+                msm.lightingModel = .lambert
+                msm.diffuse.contents = cached("motoside\(variant)") { TextureFactory.motoSideImage(variant: variant, aspect: msw / msh) }
+                for sx in [-1.0, 1.0] as [CGFloat] {
+                    let sp = SCNNode(geometry: SCNPlane(width: msw, height: msh))
+                    sp.geometry?.materials = [msm]
+                    sp.position = v3(sx * (w * 0.25 + 0.012), 0.85, -l * 0.02)
+                    sp.eulerAngles = v3(0, sx > 0 ? .pi / 2 : -.pi / 2, 0)
+                    root.addChildNode(sp)
+                }
+                let vm = SCNMaterial()
+                vm.lightingModel = .lambert
+                vm.diffuse.contents = cached("motovest") { TextureFactory.motoVestImage() }
+                let vp = SCNNode(geometry: SCNPlane(width: w * 0.92, height: 0.74))
+                vp.geometry?.materials = [vm]
+                vp.position = v3(0, 1.5, l * 0.245)
+                root.addChildNode(vp)
             }
+            // Horquilla delantera
+            box(w * 0.10, 0.7, 0.12, 0.03, wheelMat, y: 0.82, z: -l * 0.34)
             for z in [-l * 0.34, l * 0.34] as [CGFloat] {
                 let cyl = SCNCylinder(radius: 0.42, height: 0.2)
                 cyl.materials = [wheelMat]
@@ -954,6 +985,16 @@ final class Renderer3D: ObservableObject {
                 wheel.eulerAngles = v3(0, 0, .pi / 2)
                 wheel.position = v3(0, 0.42, z)
                 root.addChildNode(wheel)
+                let rimMat = SCNMaterial()
+                rimMat.lightingModel = .lambert
+                rimMat.diffuse.contents = cached("rimface") { TextureFactory.wheelImage() }
+                for sx in [-1.0, 1.0] as [CGFloat] {
+                    let face = SCNNode(geometry: SCNPlane(width: 0.78, height: 0.78))
+                    face.geometry?.materials = [rimMat]
+                    face.position = v3(sx * 0.105, 0.42, z)
+                    face.eulerAngles = v3(0, sx > 0 ? .pi / 2 : -.pi / 2, 0)
+                    root.addChildNode(face)
+                }
             }
             // Intermitentes: lámparas naranjas pequeñas, delante y detrás, en el lado al que va a girar
             let amber = SKColor(red: 1, green: 0.62, blue: 0.05, alpha: 1)
@@ -1375,6 +1416,14 @@ final class Renderer3D: ObservableObject {
                 seg.position = v3(-(w - 0.4) / 2 + segW * (CGFloat(i) + 0.5), 1.55, 0)
                 root.addChildNode(seg)
             }
+        case 12:
+            // Línea amarilla provisional de obras
+            let line = SCNPlane(width: w, height: l)
+            line.materials = [flatMaterial(image: cached("workline") { TextureFactory.workLineImage() })]
+            let lineNode = SCNNode(geometry: line)
+            lineNode.eulerAngles = v3(-.pi / 2, 0, 0)
+            lineNode.position = v3(0, 0.06, 0)
+            root.addChildNode(lineNode)
         default:
             let plane = SCNPlane(width: w, height: l)
             let key: String
@@ -1640,6 +1689,44 @@ final class Renderer3D: ObservableObject {
         playerBlob.opacity = 0.8 * shrink
     }
 
+    /// Bomberos a pie junto al camión aparcado: uno con la manguera y dos que vigilan, y la manguera tendida.
+    private func buildFirefighters(dir: CGFloat, w: CGFloat, l: CGFloat) -> SCNNode {
+        let crew = SCNNode()
+        crew.name = "crew"
+        let navy = mat(SKColor(red: 0.08, green: 0.10, blue: 0.20, alpha: 1), shiny: 0.2)
+        let stripe = mat(SKColor(red: 0.98, green: 0.82, blue: 0.1, alpha: 1), shiny: 0.5)
+        let helmetMat = mat(SKColor(red: 0.85, green: 0.12, blue: 0.10, alpha: 1), shiny: 0.7)
+        let skin = mat(SKColor(red: 0.85, green: 0.65, blue: 0.52, alpha: 1), shiny: 0.2)
+        func person(at p: SCNVector3) -> SCNNode {
+            let n = SCNNode()
+            func part(_ g: SCNGeometry, _ m: SCNMaterial, _ y: CGFloat) {
+                g.materials = [m]
+                let pn = SCNNode(geometry: g)
+                pn.position = v3(0, y, 0)
+                n.addChildNode(pn)
+            }
+            part(SCNBox(width: 0.32, height: 0.72, length: 0.22, chamferRadius: 0.04), navy, 0.36)
+            part(SCNBox(width: 0.44, height: 0.62, length: 0.28, chamferRadius: 0.05), navy, 1.02)
+            part(SCNBox(width: 0.45, height: 0.08, length: 0.29, chamferRadius: 0.01), stripe, 0.86)
+            part(SCNBox(width: 0.45, height: 0.06, length: 0.29, chamferRadius: 0.01), stripe, 0.46)
+            part(SCNSphere(radius: 0.14), skin, 1.46)
+            let helmet = SCNSphere(radius: 0.19)
+            part(helmet, helmetMat, 1.54)
+            n.position = p
+            return n
+        }
+        crew.addChildNode(person(at: v3(dir * (w * 0.5 + 2.4), 0, l * 0.04)))
+        crew.addChildNode(person(at: v3(dir * (w * 0.5 + 1.0), 0, -l * 0.28)))
+        crew.addChildNode(person(at: v3(dir * (w * 0.5 + 1.2), 0, l * 0.30)))
+        // Manguera tendida desde el camión hasta el bombero
+        let hoseGeo = SCNBox(width: 2.4, height: 0.12, length: 0.12, chamferRadius: 0.05)
+        hoseGeo.materials = [mat(SKColor(red: 0.95, green: 0.78, blue: 0.12, alpha: 1), shiny: 0.3)]
+        let hose = SCNNode(geometry: hoseGeo)
+        hose.position = v3(dir * (w * 0.5 + 1.2), 0.08, l * 0.04)
+        crew.addChildNode(hose)
+        return crew
+    }
+
     private func syncCars(_ s: Snapshot3D, k: CGFloat, wx: (CGFloat) -> CGFloat, wz: (CGFloat) -> CGFloat) {
         var seen = Set<ObjectIdentifier>()
         for c in s.cars {
@@ -1663,9 +1750,15 @@ final class Renderer3D: ObservableObject {
             node.opacity = c.alpha
             node.eulerAngles = v3(0, c.rot, 0)
             // Chorro de agua de los bomberos hacia el edificio en llamas
+            let dir: CGFloat = s.landmarkSide < 0 ? -1 : 1
+            let cw = c.w * k, cl = c.l * k
+            if c.crew && node.childNode(withName: "crew", recursively: false) == nil {
+                node.addChildNode(buildFirefighters(dir: dir, w: cw, l: cl))
+            }
             let sprayNode = node.childNode(withName: "spray", recursively: false)
             if c.spray && sprayNode == nil {
-                let dir: CGFloat = s.landmarkSide < 0 ? -1 : 1
+                let container = SCNNode()
+                container.name = "spray"
                 let water = SCNParticleSystem()
                 water.birthRate = 320
                 water.particleLifeSpan = 0.75
@@ -1681,10 +1774,22 @@ final class Renderer3D: ObservableObject {
                 water.particleColor = SKColor(red: 0.72, green: 0.88, blue: 1, alpha: 0.9)
                 water.blendMode = .additive
                 let spout = SCNNode()
-                spout.name = "spray"
-                spout.position = v3(dir * 0.5, 3.1, -c.l * k * 0.1)
+                spout.position = v3(dir * 0.5, 3.1, -cl * 0.1)
                 spout.addParticleSystem(water)
-                node.addChildNode(spout)
+                container.addChildNode(spout)
+                // Segunda manguera, la que sujetan los bomberos a pie
+                if let hose = water.copy() as? SCNParticleSystem {
+                    hose.birthRate = 220
+                    hose.particleVelocity = 8.5
+                    hose.emittingDirection = v3(dir * 1.0, 0.3, 0)
+                    hose.acceleration = v3(0, -7, 0)
+                    hose.particleLifeSpan = 0.6
+                    let hoseNode = SCNNode()
+                    hoseNode.position = v3(dir * (cw * 0.5 + 2.4), 1.15, cl * 0.04)
+                    hoseNode.addParticleSystem(hose)
+                    container.addChildNode(hoseNode)
+                }
+                node.addChildNode(container)
             } else if !c.spray, let sprayNode {
                 sprayNode.removeFromParentNode()
             }
@@ -1775,6 +1880,10 @@ final class Renderer3D: ObservableObject {
     private var landmarkNode: SCNNode?
     private var fireSystem: SCNParticleSystem?
     private var fireNodeRef: SCNNode?
+    private var smokeSystem: SCNParticleSystem?
+    private var fireWall: SCNMaterial?
+    private var fireGlowMat: SCNMaterial?
+    private var burntKey = -1
     private var landmarkKey = -1
 
     /// Edificio junto a la carretera hacia el que va el vehículo prioritario:
@@ -1805,10 +1914,14 @@ final class Renderer3D: ObservableObject {
                 let wall = mat(SKColor(red: 0.30, green: 0.22, blue: 0.18, alpha: 1), shiny: 0.2)
                 let roof = mat(SKColor(red: 0.16, green: 0.10, blue: 0.09, alpha: 1), shiny: 0.2)
                 let glow = SKColor(red: 1, green: 0.45, blue: 0.08, alpha: 1)
+                let glowMat = mat(glow, shiny: 0.2, emission: glow)
+                fireWall = wall
+                fireGlowMat = glowMat
+                burntKey = -1
                 block(9, 5, 9, wall, y: 2.5)
                 block(9.6, 0.8, 9.6, roof, y: 5.4)
                 for zz in [-2.5, 2.5] as [CGFloat] {
-                    block(0.2, 1.4, 1.6, mat(glow, shiny: 0.2, emission: glow), x: toRoad, y: 2.8, z: zz)
+                    block(0.2, 1.4, 1.6, glowMat, x: toRoad, y: 2.8, z: zz)
                 }
                 let fire = SCNParticleSystem()
                 fire.birthRate = 55
@@ -1843,6 +1956,7 @@ final class Renderer3D: ObservableObject {
                 let smokeNode = SCNNode()
                 smokeNode.position = v3(0, 7, 0)
                 smokeNode.addParticleSystem(smoke)
+                smokeSystem = smoke
                 root.addChildNode(smokeNode)
             case 2:
                 // Hospital: edificio blanco con cruz roja
@@ -1886,6 +2000,18 @@ final class Renderer3D: ObservableObject {
             // El fuego baja de intensidad mientras los bomberos echan agua.
             fire.birthRate = 55 * s.landmarkFire
             fireNodeRef?.isHidden = s.landmarkFire <= 0.02
+            // La casa se va ennegreciendo, las ventanas se apagan y el humo pasa a vapor claro.
+            let key = Int((1 - s.landmarkFire) * 20)
+            if key != burntKey {
+                burntKey = key
+                let burnt = CGFloat(key) / 20
+                fireWall?.diffuse.contents = SKColor(red: 0.30 - 0.23 * burnt, green: 0.22 - 0.17 * burnt, blue: 0.18 - 0.14 * burnt, alpha: 1)
+                let live = 1 - burnt
+                fireGlowMat?.emission.contents = SKColor(red: live, green: 0.45 * live, blue: 0.08 * live, alpha: 1)
+                fireGlowMat?.diffuse.contents = SKColor(red: 0.2 + 0.8 * live, green: 0.1 + 0.35 * live, blue: 0.05 + 0.03 * live, alpha: 1)
+                let g = 0.18 + 0.5 * burnt
+                smokeSystem?.particleColor = SKColor(white: g, alpha: 0.55)
+            }
         }
         landmarkNode?.position = v3(side > 0 ? 15 : -18, 0, wz(s.landmarkY))
     }
