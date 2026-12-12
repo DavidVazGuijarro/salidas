@@ -1,5 +1,6 @@
 import SpriteKit
 import CoreGraphics
+import CoreText
 
 /// Todo el arte del juego se dibuja por código con CoreGraphics:
 /// no hay imágenes en el proyecto salvo el icono de la app.
@@ -507,6 +508,139 @@ enum TextureFactory {
             ctx.addLine(to: CGPoint(x: 15, y: 59))
             ctx.closePath()
             ctx.fillPath()
+        }
+    }
+
+    // MARK: Rotulación de vehículos de emergencia
+
+    private static func drawFitText(_ ctx: CGContext, _ text: String, center: CGPoint, maxWidth: CGFloat,
+                                    maxSize: CGFloat, color: CGColor) {
+        func line(_ size: CGFloat) -> CTLine {
+            let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+            let attrs: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color]
+            let str = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+            return CTLineCreateWithAttributedString(str)
+        }
+        var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+        let probe = line(100)
+        let w100 = CGFloat(CTLineGetTypographicBounds(probe, &asc, &desc, &lead))
+        let size = min(maxSize, 100 * maxWidth / max(1, w100))
+        let l = line(size)
+        let w = CGFloat(CTLineGetTypographicBounds(l, &asc, &desc, &lead))
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: center.x - w / 2, y: center.y - (asc - desc) / 2)
+        CTLineDraw(l, ctx)
+    }
+
+    /// Banda de paralelogramos alternos (rojo y blanco/amarillo) como en los vehículos de emergencia.
+    private static func checkerBand(_ ctx: CGContext, x0: CGFloat, x1: CGFloat, y: CGFloat, h: CGFloat,
+                                    cell: CGFloat, slant: CGFloat, a: CGColor, b: CGColor) {
+        var x = x0
+        var i = 0
+        while x < x1 {
+            let xr = min(x1, x + cell)
+            ctx.setFillColor(i % 2 == 0 ? a : b)
+            ctx.move(to: CGPoint(x: x, y: y))
+            ctx.addLine(to: CGPoint(x: xr, y: y))
+            ctx.addLine(to: CGPoint(x: xr + slant, y: y + h))
+            ctx.addLine(to: CGPoint(x: x + slant, y: y + h))
+            ctx.closePath()
+            ctx.fillPath()
+            x += cell
+            i += 1
+        }
+    }
+
+    /// Rotulación lateral: 0 ambulancia (Ambulància), 1 Mossos d'Esquadra, 2 Bombers.
+    /// El fondo es transparente: se pega sobre la carrocería del color del servicio.
+    static func serviceDecalImage(service: Int, aspect: CGFloat) -> CGImage? {
+        let W: CGFloat = 512
+        let H = max(64, W / max(0.3, aspect))
+        return render(size: CGSize(width: W, height: H), scale: 2) { ctx in
+            let red = CGColor(red: 0.82, green: 0.10, blue: 0.12, alpha: 1)
+            let white = CGColor(gray: 0.97, alpha: 1)
+            let blue = CGColor(red: 0.07, green: 0.16, blue: 0.52, alpha: 1)
+            let yellow = CGColor(red: 0.98, green: 0.80, blue: 0.10, alpha: 1)
+            let green = CGColor(red: 0.05, green: 0.52, blue: 0.34, alpha: 1)
+            switch service {
+            case 1:
+                // Banda azul superior y texto azul sobre el blanco; banda de paralelogramos roja y blanca abajo
+                ctx.setFillColor(blue)
+                ctx.move(to: CGPoint(x: 0, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W, y: H * 0.93))
+                ctx.addLine(to: CGPoint(x: W, y: H))
+                ctx.addLine(to: CGPoint(x: 0, y: H))
+                ctx.closePath()
+                ctx.fillPath()
+                drawFitText(ctx, "mossos d'esquadra", center: CGPoint(x: W * 0.52, y: H * 0.52), maxWidth: W * 0.62,
+                            maxSize: H * 0.26, color: blue)
+                drawFitText(ctx, "policia", center: CGPoint(x: W * 0.18, y: H * 0.64), maxWidth: W * 0.18,
+                            maxSize: H * 0.14, color: blue)
+                checkerBand(ctx, x0: W * 0.16, x1: W * 0.86, y: H * 0.20, h: H * 0.2, cell: W * 0.045,
+                            slant: H * 0.1, a: red, b: white)
+            case 0:
+                // Franjas verdes en diagonal, cruz azul de la vida, texto y banda inferior roja y amarilla
+                ctx.setFillColor(green)
+                ctx.move(to: CGPoint(x: W * 0.30, y: 0))
+                ctx.addLine(to: CGPoint(x: W * 0.58, y: 0))
+                ctx.addLine(to: CGPoint(x: W * 1.0, y: H * 0.42))
+                ctx.addLine(to: CGPoint(x: W * 1.0, y: H * 0.62))
+                ctx.closePath()
+                ctx.fillPath()
+                ctx.move(to: CGPoint(x: 0, y: H * 0.26))
+                ctx.addLine(to: CGPoint(x: W * 0.12, y: 0))
+                ctx.addLine(to: CGPoint(x: W * 0.24, y: 0))
+                ctx.addLine(to: CGPoint(x: 0, y: H * 0.46))
+                ctx.closePath()
+                ctx.fillPath()
+                drawFitText(ctx, "AMBULÀNCIA", center: CGPoint(x: W * 0.5, y: H * 0.86), maxWidth: W * 0.66,
+                            maxSize: H * 0.13, color: CGColor(gray: 0.08, alpha: 1))
+                // Estrella de la vida (azul)
+                let c = CGPoint(x: W * 0.20, y: H * 0.64)
+                let r = min(W, H) * 0.12
+                ctx.setFillColor(CGColor(red: 0.10, green: 0.35, blue: 0.85, alpha: 1))
+                for k in 0..<3 {
+                    ctx.saveGState()
+                    ctx.translateBy(x: c.x, y: c.y)
+                    ctx.rotate(by: CGFloat(k) * .pi / 3)
+                    ctx.fill(CGRect(x: -r * 0.16, y: -r, width: r * 0.32, height: r * 2))
+                    ctx.restoreGState()
+                }
+                // Distintivo 112
+                ctx.setFillColor(CGColor(red: 0.10, green: 0.35, blue: 0.85, alpha: 1))
+                let d = CGRect(x: W * 0.62, y: H * 0.56, width: min(W, H) * 0.22, height: min(W, H) * 0.22)
+                ctx.fillEllipse(in: d)
+                drawFitText(ctx, "112", center: CGPoint(x: d.midX, y: d.midY), maxWidth: d.width * 0.8,
+                            maxSize: d.height * 0.4, color: white)
+                checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.02, h: H * 0.07, cell: W * 0.04,
+                            slant: H * 0.03, a: red, b: yellow)
+            default:
+                // Bomberos: persiana gris, triángulo amarillo 112, texto blanco y banda blanca y roja
+                ctx.setFillColor(CGColor(gray: 0.78, alpha: 1))
+                ctx.fill(CGRect(x: W * 0.50, y: H * 0.30, width: W * 0.42, height: H * 0.50))
+                ctx.setStrokeColor(CGColor(gray: 0.55, alpha: 1))
+                ctx.setLineWidth(1.5)
+                for k in 1..<8 {
+                    let y = H * 0.30 + H * 0.50 * CGFloat(k) / 8
+                    ctx.move(to: CGPoint(x: W * 0.50, y: y))
+                    ctx.addLine(to: CGPoint(x: W * 0.92, y: y))
+                }
+                ctx.strokePath()
+                ctx.setFillColor(yellow)
+                ctx.move(to: CGPoint(x: W * 0.08, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W * 0.34, y: H * 0.80))
+                ctx.addLine(to: CGPoint(x: W * 0.21, y: H * 0.50))
+                ctx.closePath()
+                ctx.fillPath()
+                drawFitText(ctx, "112", center: CGPoint(x: W * 0.21, y: H * 0.70), maxWidth: W * 0.1,
+                            maxSize: H * 0.1, color: CGColor(red: 0.8, green: 0.1, blue: 0.1, alpha: 1))
+                drawFitText(ctx, "bombers", center: CGPoint(x: W * 0.21, y: H * 0.38), maxWidth: W * 0.28,
+                            maxSize: H * 0.1, color: white)
+                checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.10, h: H * 0.08, cell: W * 0.035,
+                            slant: 0, a: white, b: red)
+                checkerBand(ctx, x0: 0, x1: W * 0.98, y: H * 0.90, h: H * 0.05, cell: W * 0.05,
+                            slant: H * 0.03, a: yellow, b: red)
+            }
         }
     }
 

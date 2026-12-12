@@ -146,6 +146,7 @@ final class GameScene: SKScene {
     private var closedLane: Int?
     private var closeRows = 0
     private var closeTotal = 0
+    private var lastRowTruck = false
     private var slowmo = 0.0
     private var lastSlowmo = -10.0
     var ghostTrack: [Float] = []
@@ -860,6 +861,7 @@ final class GameScene: SKScene {
         let bikeChance = min(0.16, 0.05 + 0.015 * Double(level))
         let bossNow = bossDue && stageTime > 6
         var bossPlaced = false
+        var truckThisRow = false
         for lane in blocked.sorted() {
             let kindRoll = Double.random(in: 0..<1, using: &rng)
             let bikeRoll = Double.random(in: 0..<1, using: &rng)
@@ -873,6 +875,9 @@ final class GameScene: SKScene {
             } else {
                 kind = .car
             }
+            // Como mucho un camión por fila y nunca en dos filas seguidas.
+            if kind == .truck && (truckThisRow || lastRowTruck) { kind = .van }
+            if kind == .truck { truckThisRow = true }
             if bossNow && !bossPlaced {
                 kind = .boss
                 bossPlaced = true
@@ -882,6 +887,7 @@ final class GameScene: SKScene {
             let y = size.height + sz.height / 2 + 20 * unit + jitter
             addVehicle(kind: kind, lane: lane, y: y)
         }
+        lastRowTruck = truckThisRow || bossPlaced
         if let closed = closedLane {
             // Desvío en diagonal: los conos van de la banda exterior al borde del carril contiguo,
             // con un panel de chevrones al inicio, como en las obras de las autopistas españolas.
@@ -1145,8 +1151,9 @@ final class GameScene: SKScene {
     private func spawnPriority() {
         let service = Int.random(in: 0..<3)
         let kind: VehicleKind = service == 0 ? .van : (service == 1 ? .car : .truck)
-        let bodies = [RGB(0.96, 0.96, 0.97), RGB(0.93, 0.94, 0.97), RGB(0.80, 0.09, 0.10)]
-        let accents = [RGB(0.85, 0.12, 0.14), RGB(0.10, 0.22, 0.62), RGB(0.97, 0.80, 0.15)]
+        // Ambulancia amarillo-verdosa con franjas verdes, coche patrulla blanco y azul, camión de bomberos rojo.
+        let bodies = [RGB(0.84, 0.94, 0.20), RGB(0.96, 0.97, 0.98), RGB(0.78, 0.08, 0.09)]
+        let accents = [RGB(0.05, 0.52, 0.34), RGB(0.08, 0.14, 0.45), RGB(0.97, 0.80, 0.15)]
         let lane = min(3, max(0, targetLane))
         let sz = vehicleSize(kind)
         let tex = texture("v-\(kind.rawValue)-svc\(service)") {
@@ -1160,6 +1167,7 @@ final class GameScene: SKScene {
         v.accent = accents[service]
         v.emergency = true
         v.priority = true
+        v.service = service
         v.passed = true
         vehicles.append(v)
         priorityVehicle = v
@@ -2335,6 +2343,7 @@ struct Snapshot3D {
         let emergency: Bool
         let flash: Bool
         let taxi: Bool
+        let service: Int
         /// Intermitente de las motos: -1 izquierda, 1 derecha, 0 apagado.
         let signal: Int
     }
@@ -2422,7 +2431,7 @@ extension GameScene {
                            w: v.node.size.width, l: v.node.size.height,
                            kind: v.kind, body: v.body, accent: v.accent,
                            alpha: v.node.alpha, rot: v.node.zRotation, emergency: v.emergency,
-                           flash: v.warn > 0, taxi: v.taxi, signal: v.warn > 0 ? v.swerveDir : 0)
+                           flash: v.warn > 0, taxi: v.taxi, service: v.service, signal: v.warn > 0 ? v.swerveDir : 0)
         }
         s.coins = coins.map { c in
             Snapshot3D.Spot(id: ObjectIdentifier(c), x: c.node.position.x, y: c.node.position.y,

@@ -778,7 +778,7 @@ final class Renderer3D: ObservableObject {
     // MARK: - Modelos
 
     private func buildVehicle(kind: VehicleKind, w: CGFloat, l: CGFloat, body: RGB, accent: RGB,
-                              emergency: Bool = false, taxi: Bool = false) -> SCNNode {
+                              emergency: Bool = false, taxi: Bool = false, service: Int = -1) -> SCNNode {
         let root = SCNNode()
         let bodyMat = mat(body.sk, shiny: 0.9)
         let bodyDark = mat(body.shade(0.8).sk, shiny: 0.6)
@@ -840,7 +840,17 @@ final class Renderer3D: ObservableObject {
             box(w * 0.96, 0.7, l, 0.15, bodyDark, y: 0.78)
             box(w * 0.92, 1.4, l * 0.2, 0.18, bodyMat, y: 1.5, z: -l * 0.38)
             box(w * 0.80, 0.5, l * 0.12, 0.1, glass, y: 1.85, z: -l * 0.45)
-            box(w * 0.98, 2.2, l * 0.72, 0.1, mat(SKColor(white: 0.9, alpha: 1), shiny: 0.4), y: 1.9, z: l * 0.14)
+            box(w * 0.98, 2.2, l * 0.72, 0.1, service == 2 ? bodyMat : mat(SKColor(white: 0.9, alpha: 1), shiny: 0.4), y: 1.9, z: l * 0.14)
+            if service == 2 {
+                // Escalera amarilla sobre el techo del camión de bomberos
+                let ladder = mat(SKColor(red: 0.98, green: 0.80, blue: 0.10, alpha: 1), shiny: 0.5)
+                for lx in [-0.22, 0.22] as [CGFloat] {
+                    box(0.07, 0.1, l * 0.66, 0.02, ladder, y: 3.08, z: l * 0.14, x: lx * w)
+                }
+                for i in 0..<9 {
+                    box(w * 0.5, 0.05, 0.07, 0.01, ladder, y: 3.08, z: l * 0.14 - l * 0.3 + l * 0.075 * CGFloat(i))
+                }
+            }
             box(w, 0.28, l * 0.72, 0, accentMat, y: 1.55, z: l * 0.14)
             wheelZs = [-l * 0.38, l * 0.18, l * 0.34]
         case .boss:
@@ -937,6 +947,30 @@ final class Renderer3D: ObservableObject {
                 for side in [-1.0, 1.0] as [CGFloat] {
                     box(0.14, 0.1, 0.2, 0.03, bodyDark, y: kind == .car ? 1.06 : 1.45, z: mz, x: side * (w / 2 + 0.08))
                 }
+            }
+        }
+
+        // Rotulación real de los servicios de emergencia
+        if service >= 0 {
+            let pw: CGFloat, ph: CGFloat, cy: CGFloat, cz: CGFloat, sx: CGFloat
+            switch kind {
+            case .car: pw = l * 0.66; ph = 0.60; cy = 0.64; cz = l * 0.02; sx = w / 2 + 0.012
+            case .van: pw = l * 0.58; ph = 1.55; cy = 1.32; cz = l * 0.19; sx = w * 0.48 + 0.012
+            default: pw = l * 0.70; ph = 2.0; cy = 1.9; cz = l * 0.14; sx = w / 2 + 0.012
+            }
+            let img = cached("svc\(service)-\(Int(pw / ph * 10))") {
+                TextureFactory.serviceDecalImage(service: service, aspect: pw / ph)
+            }
+            let dm = SCNMaterial()
+            dm.lightingModel = .lambert
+            dm.diffuse.contents = img
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let plane = SCNPlane(width: pw, height: ph)
+                plane.materials = [dm]
+                let n = SCNNode(geometry: plane)
+                n.position = v3(side * sx, cy, cz)
+                n.eulerAngles = v3(0, side > 0 ? .pi / 2 : -.pi / 2, 0)
+                root.addChildNode(n)
             }
         }
 
@@ -1450,7 +1484,7 @@ final class Renderer3D: ObservableObject {
                 node = existing
             } else {
                 node = buildVehicle(kind: c.kind, w: c.w * k, l: c.l * k, body: c.body, accent: c.accent,
-                                    emergency: c.emergency, taxi: c.taxi)
+                                    emergency: c.emergency, taxi: c.taxi, service: c.service)
                 entities.addChildNode(node)
                 carNodes[c.id] = node
             }
