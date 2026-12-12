@@ -940,18 +940,43 @@ final class Renderer3D: ObservableObject {
         case .van:
             func P(_ pts: [(CGFloat, CGFloat)]) -> [CGPoint] { pts.map { CGPoint(x: $0.0 * l, y: $0.1) } }
             let vk = "van-\(Int(l * 20))-\(Int(w * 20))"
+            if let vanPaint = CarMeshes.geometry(style: CarMeshes.vanIndex, glass: false),
+               let vanGlass = CarMeshes.geometry(style: CarMeshes.vanIndex, glass: true) {
+                // Furgoneta suavizada: cabina inclinada, ventanillas y parabrisas
+                vanPaint.materials = [bodyMat]
+                vanGlass.materials = [glass]
+                for g in [vanPaint, vanGlass] {
+                    let vn = SCNNode(geometry: g)
+                    vn.scale = v3(w, 1, l)
+                    root.addChildNode(vn)
+                }
+            } else {
             root.addChildNode(profileNode(vk + "b", P([(-0.5, 0.34), (-0.5, 2.05), (-0.47, 2.25), (-0.38, 2.30), (0.02, 2.30), (0.10, 2.2),
                                                       (0.27, 1.35), (0.32, 1.12), (0.46, 1.05), (0.5, 0.90), (0.5, 0.34)]),
                                           width: w * 0.96, chamfer: 0.08, bodyMat))
             root.addChildNode(profileNode(vk + "g", P([(-0.04, 2.12), (0.09, 2.14), (0.255, 1.40), (-0.04, 1.40)]),
                                           width: w * 0.985, chamfer: 0, glass))
             slab(w * 0.86, 0.05, hypot(l * 0.17, 0.85) + 0.02, tilt: -atan2(0.85, l * 0.17), y: 1.78, z: -l * 0.185, glass)
+            }
             box(w * 0.97, 0.12, l * 0.82, 0, accentMat, y: 1.0, z: l * 0.05)
             wheelZs = [-l * 0.30, l * 0.28]
         case .truck:
             box(w * 0.96, 0.7, l, 0.15, bodyDark, y: 0.78)
-            box(w * 0.92, 1.4, l * 0.2, 0.18, bodyMat, y: 1.5, z: -l * 0.38)
-            box(w * 0.80, 0.5, l * 0.12, 0.1, glass, y: 1.85, z: -l * 0.45)
+            if let cabPaint = CarMeshes.geometry(style: CarMeshes.cabIndex, glass: false),
+               let cabGlass = CarMeshes.geometry(style: CarMeshes.cabIndex, glass: true) {
+                // Cabina suavizada con parabrisas inclinado y ventanillas laterales
+                cabPaint.materials = [bodyMat]
+                cabGlass.materials = [glass]
+                for g in [cabPaint, cabGlass] {
+                    let cn = SCNNode(geometry: g)
+                    cn.scale = v3(w, 1, l * 0.26)
+                    cn.position = v3(0, 0, -l * 0.35)
+                    root.addChildNode(cn)
+                }
+            } else {
+                box(w * 0.92, 1.4, l * 0.2, 0.18, bodyMat, y: 1.5, z: -l * 0.38)
+                box(w * 0.80, 0.5, l * 0.12, 0.1, glass, y: 1.85, z: -l * 0.45)
+            }
             box(w * 0.98, 2.2, l * 0.72, 0.1, service == 2 ? bodyMat : mat(SKColor(white: 0.9, alpha: 1), shiny: 0.4), y: 1.9, z: l * 0.14)
             if service == 2 {
                 // Escalera amarilla sobre el techo del camión de bomberos

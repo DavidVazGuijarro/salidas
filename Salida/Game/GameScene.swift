@@ -1387,6 +1387,13 @@ final class GameScene: SKScene {
                     v.didSwerve = true
                 }
             }
+            // Si el jugador se mete en el carril al que iba el coche, este vuelve al suyo.
+            if v.swerving && v.swerveTo != v.laneIndex
+                && (targetLane == v.swerveTo || currentLane == v.swerveTo)
+                && abs(vp.y - p.y) < (v.node.size.height + player.size.height) / 2 + laneW * 2.5 {
+                v.swerveTo = v.laneIndex
+                v.swerveSpeed = 2.2
+            }
             if v.swerving {
                 let tx = laneX(v.swerveTo)
                 let dx = tx - vp.x
@@ -1588,6 +1595,9 @@ final class GameScene: SKScene {
         for o in vehicles where o !== me && (o.laneIndex == lane || (o.swerving && o.swerveTo == lane)) {
             if abs(o.node.position.y - y) < half + o.node.size.height / 2 + laneW * 0.8 { return false }
         }
+        // Ningún coche se cambia al carril donde está (o hacia donde va) el jugador: no debe quedarse sin salida.
+        if (currentLane == lane || targetLane == lane)
+            && abs(y - player.position.y) < half + player.size.height / 2 + laneW * 3 { return false }
         return true
     }
 
